@@ -14,6 +14,5 @@ src/stdx/encoding/json/native/json_api.h
 third_party/zlib
 
 src/stdx/chir/StdxChirFormat_generated.cj
-src/stdx/syntax/StdxSyntaxFormat_generated.cj
 build-script-cache
 cjpm.lock

@@ -1317,51 +1317,16 @@ add_cangjie_library(
     DEPENDS ${ACTORS_MACROS_DEPENDENCIES})
 
 if(NOT CANGJIE_WASM AND NOT CANGJIE_CJPM_BUILD_TYPE AND NOT CANGJIE_BUILD_WITHOUT_SYNTAX)
-    if(DARWIN)
-        set(syntaxFFI_flags -lc++)
-    elseif(OHOS)
-        set(syntaxFFI_flags -l:libc++.a)
-    elseif(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-        set(syntaxFFI_flags -lc++ -lunwind)
-    else()
-        set(syntaxFFI_flags -lstdc++)
-    endif()
-
     make_cangjie_lib(
         syntax IS_SHARED
         IOS_DEPLOYMENT_VERSION 12.0.0
-        DEPENDS
-            cangjie${BACKEND_TYPE}Syntax
-            stdx.syntaxFFI
-            cangjie-flatbuffers
-            cangjie${BACKEND_TYPE}Flatbuffers
+        DEPENDS cangjie${BACKEND_TYPE}Syntax
         CANGJIE_STD_LIB_LINK std-core std-collection std-sync std-convert std-fs std-sort std-ast
-        OBJECTS ${output_cj_object_dir}/stdx/syntax.o
-        FORCE_LINK_ARCHIVES stdx.syntaxFFI cangjie-flatbuffers
-        FLAGS ${syntaxFFI_flags}
-            -lstdx.syntaxFFI
-            $<$<BOOL:${OHOS}>:-lunwind>
-            $<$<NOT:$<BOOL:${WIN32}>>:-ldl>
-            ${EXCLUDE_FLATBUFFERS_OPTION}
-        )
-    get_target_property(SYNTAXFFI_OBJS stdx.syntaxFFI SOURCES)
-    add_library(stdx.syntax STATIC ${SYNTAXFFI_OBJS} ${output_cj_object_dir}/stdx/syntax.o
-        ${output_cj_object_dir}/flatbuffers.o)
-    target_link_libraries(stdx.syntax stdx.syntaxFFI)
+        OBJECTS ${output_cj_object_dir}/stdx/syntax.o)
+    add_library(stdx.syntax STATIC ${output_cj_object_dir}/stdx/syntax.o)
     set_target_properties(stdx.syntax PROPERTIES LINKER_LANGUAGE C)
-    add_dependencies(stdx.syntax cangjie${BACKEND_TYPE}Syntax cangjie-flatbuffers)
+    add_dependencies(stdx.syntax cangjie${BACKEND_TYPE}Syntax)
     install(TARGETS stdx.syntax DESTINATION ${output_triple_name}_cjnative/static/stdx)
-    if(NOT DARWIN AND NOT MINGW AND NOT WIN32)
-        get_target_property(_stdx_syntax_so syntax CJ_LIB_OUTPUT_FILE)
-        add_custom_command(
-            TARGET syntax POST_BUILD
-            COMMAND ${CMAKE_COMMAND}
-                -DLIB=${_stdx_syntax_so}
-                -DNM=${CMAKE_NM}
-                -P ${CMAKE_CURRENT_LIST_DIR}/CheckFlatbuffersSymbolsHidden.cmake
-            COMMENT "Checking Cangjie flatbuffers symbols are hidden in libstdx.syntax"
-            VERBATIM)
-    endif()
 
     add_cangjie_library(
         cangjie${BACKEND_TYPE}Syntax
