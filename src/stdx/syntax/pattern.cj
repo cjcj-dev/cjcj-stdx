@@ -400,7 +400,7 @@ public class VarOrEnumPattern <: Pattern {
     public init(identifier: String, comments!: Array<Comment> = []) {
         super(SyntaxNodeImplCreator.createVarOrEnumPatternImpl(identifier, comments: comments))
         let startPos = DEFAULT_START_POS
-        let redNode = translateRoot<VarOrEnumPattern>(nodeImpl, startPos)
+        let _ = translateRoot<VarOrEnumPattern>(nodeImpl, startPos)
         this.identifier_ = identifier
     }
 
@@ -432,7 +432,7 @@ public class VarPattern <: Pattern {
     public init(name: String, comments!: Array<Comment> = []) {
         super(SyntaxNodeImplCreator.createVarPatternImpl(name, comments: comments))
         let startPos = DEFAULT_START_POS
-        let redNode = translateRoot<VarPattern>(nodeImpl, startPos)
+        let _ = translateRoot<VarPattern>(nodeImpl, startPos)
         this.name_ = name
     }
 

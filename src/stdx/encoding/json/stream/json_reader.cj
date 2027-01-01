@@ -11,7 +11,6 @@ package stdx.encoding.json.stream
 import std.collection.ArrayList
 import std.convert.Parsable
 import std.io.InputStream
-import std.time.*
 
 @FastNative
 foreign func CJ_ReadString(buffer: CPointer<Byte>, left: Int64, right: Int64): Int64
@@ -57,7 +56,7 @@ public class JsonReader {
     var availLen: Int64 = 0 // The amount of valid data in the buffer
     var index: Int64 = 0 // The start position of valid data in the buffer
 
-    var dateTimeFormat: ?DateTimeFormat = None
+    var dateTimeFormat: ?String = None
 
     private let names: ArrayList<String> = ArrayList<String>() // recently read names, in reading order
     private var nextNameSlot: Int64 = 0 // the slot expected to hold the next name

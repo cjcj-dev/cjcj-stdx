@@ -12,11 +12,8 @@ import std.collection.*
 import std.net.*
 import std.io.*
 import std.sync.*
-import std.unicode.UnicodeStringExtension
-import std.process.Process
 import std.env.*
 import stdx.net.tls.common.*
-import std.convert.Parsable
 import stdx.encoding.url.*
 import stdx.log.*
 
@@ -1182,13 +1179,9 @@ func getNoProxy(): ?Array<String> {
 }
 
 func matchNoProxy(host: String, port: String): Bool {
+    let noProxy = getNoProxy() ?? return false
     let hostLower = normalizeHostLower(host)
-    let noProxy = getNoProxy()
-    if (noProxy.isNone()) {
-        return false
-    }
-
-    for (item in noProxy.getOrThrow()) {
+    for (item in noProxy) {
         let domain = item.trimAscii()
         if (domain.isEmpty()) {
             continue

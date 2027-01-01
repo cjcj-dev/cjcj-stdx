@@ -9,7 +9,7 @@
 package stdx.crypto.x509
 
 import std.time.DateTime
-import std.collection.{ArrayList, HashSet, contains, map, collectArray, collectString, filter, filterMap}
+import std.collection.{ArrayList, HashSet, map, collectArray, collectString, filter, filterMap}
 import std.fs.*
 import stdx.crypto.common.*
 

@@ -46,7 +46,6 @@ struct DerType <: Equatable<DerType> & Hashable & ToString {
     static let GENERALIZED_TIME = DerType(Universal, 24)
     static let BIT_STREAM = DerType(Universal, 3)
     static let ISSUER_COMPONENT = DerType(Universal, 17, primitive: false)
-    static let EXTENSION_OPTION = DerType(ContextSpecific, 3, primitive: false)
     static let ATTRIBUTES_TYPE = DerType(ContextSpecific, 0, primitive: false)
 }
 

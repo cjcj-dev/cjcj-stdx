@@ -16,6 +16,9 @@ import stdx.net.tls.common.*
 import stdx.log.{Logger, LogLevel}
 import stdx.crypto.common.{Certificate, PrivateKey, getGlobalCryptoKit}
 
+// Keep shutdown failures observable even when a user logger is disabled or fails.
+let listenerCloseFailures = AtomicInt64(0)
+
 /**
  * Server Co-routine pool configurations.
  */
@@ -1021,12 +1024,21 @@ public class Server { // cjlint-ignore !G.ENU.01
     }
 
     public func close(): Unit {
+        shutdown(false)
+    }
+
+    public func closeGracefully(): Unit {
+        shutdown(true)
+    }
+
+    private func shutdown(graceful: Bool): Unit {
+        let method = if (graceful) { "closeGracefully" } else { "close" }
         if (logger.enabled(LogLevel.DEBUG)) {
-            httpLogDebug(logger, "[Server#close] Server closing...")
+            httpLogDebug(logger, "[Server#${method}] Server closing...")
         }
         if (!quit.compareAndSwap(false, true)) {
             if (logger.enabled(LogLevel.DEBUG)) {
-                httpLogDebug(logger, "[Server#close] Server already closed")
+                httpLogDebug(logger, "[Server#${method}] Shutdown already requested")
             }
             return
         }
@@ -1035,54 +1047,37 @@ public class Server { // cjlint-ignore !G.ENU.01
                 _onShutdown()
             }
         } finally {
-            try {
-                _listener.close()
-            } catch (_: Exception) {}
+            let listenerClosed = closeListener(method)
             if (let Some(p) <- pool) {
-                p.close()
+                if (graceful) { p.closeGracefully() } else { p.close() }
             } else {
-                closeDirectConns(false)
+                closeDirectConns(graceful)
             }
             synchronized(h2PoolMutex) {
                 streamPools?.close()
                 arrayPool?.close()
             }
-            if (logger.enabled(LogLevel.DEBUG)) {
-                httpLogDebug(logger, "[Server#close] Server closed")
+            if (listenerClosed && logger.enabled(LogLevel.DEBUG)) {
+                httpLogDebug(logger, "[Server#${method}] Server closed")
             }
         }
     }
 
-    public func closeGracefully(): Unit {
-        if (logger.enabled(LogLevel.DEBUG)) {
-            httpLogDebug(logger, "[Server#closeGracefully] Server closing...")
-        }
-        if (!quit.compareAndSwap(false, true)) {
-            if (logger.enabled(LogLevel.DEBUG)) {
-                httpLogDebug(logger, "[Server#closeGracefully] Server already closed")
-            }
-            return
-        }
+    private func closeListener(method: String): Bool {
         try {
-            synchronized(callBackMutex) {
-                _onShutdown()
-            }
-        } finally {
+            _listener.close()
+            return true
+        } catch (e: Exception) {
+            listenerCloseFailures.fetchAdd(1)
             try {
-                _listener.close()
-            } catch (_: Exception) {}
-            if (let Some(p) <- pool) {
-                p.closeGracefully()
-            } else {
-                closeDirectConns(true)
+                if (logger.enabled(LogLevel.WARN)) {
+                    httpLogWarn(logger, "[Server#${method}] Failed to close listener: ${e}")
+                }
+            } catch (_: Exception) {
+                // A user logger must not interrupt connection cleanup or mask a callback failure.
+                return false
             }
-            synchronized(h2PoolMutex) {
-                streamPools?.close()
-                arrayPool?.close()
-            }
-            if (logger.enabled(LogLevel.DEBUG)) {
-                httpLogDebug(logger, "[Server#closeGracefully] Server closed")
-            }
+            return false
         }
     }
 

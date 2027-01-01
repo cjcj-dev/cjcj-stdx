@@ -32,7 +32,7 @@ cjpm build
 | 变量 | 用途 |
 | --- | --- |
 | `OPENSSL_INCLUDE_DIR`、`OPENSSL_ROOT_DIR` | OpenSSL 3 头文件。未设置时依次查找 pkg-config 和标准路径 |
-| `STDX_ZLIB_SOURCE_DIR` | zlib 源码目录。未设置时使用 `third_party/zlib`，否则用 git 获取固定版本 |
+| `STDX_ZLIB_SOURCE_DIR` | 只读 zlib 源码目录。仅当未设置且 `third_party/zlib` 不存在时，构建才会用 git 获取固定版本到该目录。 |
 | `STDX_CC`、`STDX_CXX`、`STDX_AR` | 原生工具链。未设置时使用 `CC`、`CXX`、`AR`，然后是 clang |
 | `STDX_SYSROOT` | 交叉构建的 sysroot |
 | `STDX_TARGET`、`STDX_TARGET_DIR` | 无法从 cjpm 命令行读取时（Windows 上总是如此）指定目标三元组和输出目录 |

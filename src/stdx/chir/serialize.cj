@@ -406,8 +406,6 @@ class CHIRSerializerImpl {
                     case et: EnumType =>
                         typeKind[Int64(typeId) - 1] = EnumCHIRFormat_TypeElemValues(CHIRFormat_TypeElem.TypeElem_CUSTOMTYPE)
                         CHIRFormat_CustomType.createCustomType(fbBuilder, base, getId(et.def))
-                    case _ =>
-                        throw Exception("Invalid custom type '${t.toString()}'.")
                 }
             case _ =>
                 // Primitives / tuple / ref / box / this / C family: nested Type tables only (kind + argTys).
@@ -675,7 +673,6 @@ class CHIRSerializerImpl {
                 valueKind[Int64(valueId) - 1] = EnumCHIRFormat_ValueElemValues(CHIRFormat_ValueElem.ValueElem_NULLLITERAL)
                 let literalBase = CHIRFormat_LiteralValue.createLiteralValue(fbBuilder, base, CHIRFormat_ConstantValueKind.ConstantValueKind_NULL)
                 CHIRFormat_NullLiteral.createNullLiteral(fbBuilder, literalBase)
-            case _ => throw CHIRException("Invalid CHIR literal.")
         }
     }
 
@@ -684,7 +681,7 @@ class CHIRSerializerImpl {
         let base = serializeValue(obj)
         let valueId = getId(obj)
 
-        return match (obj) {
+        match (obj) {
             case v: GlobalVar =>
                 return serializeGlobalVar(v, base, valueId)
             case v: Parameter =>
@@ -1209,7 +1206,7 @@ class CHIRSerializerImpl {
         }
     }
 
-    private func serializeFuncCall(base: UInt32, exprId: UInt32, obj: FuncCall): UInt32 {
+    private func serializeFuncCall(base: UInt32, obj: FuncCall): UInt32 {
         let instTypeArgs = getTypeIdList(obj._instantiatedTypeArgs)
         let instTypeArgsVec = if (instTypeArgs.size == 0) { UInt32(0) } else { fbBuilder.createUInt32Vector(instTypeArgs) }
         var objType: UInt32 = 0
@@ -1231,7 +1228,7 @@ class CHIRSerializerImpl {
                 CHIRFormat_AllocateBase.createAllocateBase(fbBuilder, base, allocatedType)
             case e: ApplyBase =>
                 exprKind[Int64(exprId) - 1] = EnumCHIRFormat_ExpressionElemValues(CHIRFormat_ExpressionElem.ExpressionElem_APPLYBASE)
-                let funcCallBase = serializeFuncCall(base, exprId, e)
+                let funcCallBase = serializeFuncCall(base, e)
                 return CHIRFormat_ApplyBase.createApplyBase(fbBuilder, funcCallBase, e._isSuperCall)
             case e: BinaryExpressionBase =>
                 exprKind[Int64(exprId) - 1] = EnumCHIRFormat_ExpressionElemValues(CHIRFormat_ExpressionElem.ExpressionElem_BINARYEXPRESSIONBASE)
@@ -1280,12 +1277,12 @@ class CHIRSerializerImpl {
                 CHIRFormat_InstanceOf.createInstanceOf(fbBuilder, base, targetType)
             case e: IntrinsicBase =>
                 exprKind[Int64(exprId) - 1] = EnumCHIRFormat_ExpressionElemValues(CHIRFormat_ExpressionElem.ExpressionElem_INTRINSICBASE)
-                let funcCallBase = serializeFuncCall(base, exprId, e)
+                let funcCallBase = serializeFuncCall(base, e)
                 let intrinsicKind = serializeIntrinsicKind(e._calleeKind)
                 CHIRFormat_IntrinsicBase.createIntrinsicBase(fbBuilder, funcCallBase, intrinsicKind)
             case e: InvokeBase =>
                 exprKind[Int64(exprId) - 1] = EnumCHIRFormat_ExpressionElemValues(CHIRFormat_ExpressionElem.ExpressionElem_INVOKEBASE)
-                let funcCallBase = serializeFuncCall(base, exprId, e)
+                let funcCallBase = serializeFuncCall(base, e)
                 let overflowStrategy = serializeOverflowStrategy(e._overflowStrategy)
                 CHIRFormat_InvokeBase.createInvokeBase(fbBuilder, funcCallBase, overflowStrategy)
             case e: Lambda =>
@@ -1348,7 +1345,7 @@ class CHIRSerializerImpl {
         }
     }
 
-    private func getNonAbstractMethods(allMethods: ArrayList<Function>, isInterface: Bool): Array<UInt32> {
+    private func getMethodIds(allMethods: ArrayList<Function>): Array<UInt32> {
         // Schema does not split abstract vs imported methods; emit all method ids.
         return Array<UInt32>(allMethods.size, { i => getId(allMethods[i]) })
     }
@@ -1401,7 +1398,7 @@ class CHIRSerializerImpl {
         let packageName = fbBuilder.createString(obj._packageName)
         let typeId: UInt32 = if (let Some(t) <- obj._type) { getId(t) } else { UInt32(0) }
         let genericDecl: UInt32 = if (let Some(v) <- obj.genericDecl) { getId(v) } else { UInt32(0) }
-        let methods = getNonAbstractMethods(obj._methods, obj.isInterface())
+        let methods = getMethodIds(obj._methods)
         let methodsVec = if (methods.isEmpty()) { UInt32(0) } else { fbBuilder.createUInt32Vector(methods) }
         let instanceMemberVars = Array<UInt32>(obj.instanceVars.size, { i => serializeMemberVarInfo(obj.instanceVars[i]) })
         let instanceMemberVarsVec = if (instanceMemberVars.isEmpty()) { UInt32(0) } else { fbBuilder.createVectorOfTables(instanceMemberVars) }
@@ -1474,7 +1471,6 @@ class CHIRSerializerImpl {
                 let genericParams = getTypeIdList(d._genericTypeParams)
                 let genericParamsVec = if (genericParams.isEmpty()) { UInt32(0) } else { fbBuilder.createUInt32Vector(genericParams) }
                 CHIRFormat_ExtendDef.createExtendDef(fbBuilder, base, extendedType, genericParamsVec)
-            case _ => throw CHIRException("Invalid custom type definition.")
         }
     }
 

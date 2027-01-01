@@ -54,7 +54,6 @@ const MINVAL_I8: Int8 = -0x80
 const MAXVAL_UI32: UInt32 = 0xFFFF_FFFF
 const MAXVAL_UI16: UInt16 = 0xFFFF
 const MAXVAL_UI8: UInt8 = 0xFF
-let isNative64 = UInt64(!UIntNative(0)) == MAXVAL_UI64
 
 extend Int64 <: JsonDeserializable<Int64> {
     public static func fromJson(r: JsonReader): Int64 {
@@ -99,7 +98,7 @@ extend Int8 <: JsonDeserializable<Int8> {
 extend IntNative <: JsonDeserializable<IntNative> {
     public static func fromJson(r: JsonReader): IntNative {
         let (res, overflow) = r.readInt()
-        if (overflow || (!isNative64 && (res > Int64(MAXVAL_I32) || res < Int64(MINVAL_I32)))) {
+        if (overflow || res > Int64(IntNative.Max) || res < Int64(IntNative.Min)) {
             throw OverflowException("Number is out of range for IntNative.")
         }
         return IntNative(res)
@@ -149,7 +148,7 @@ extend UInt8 <: JsonDeserializable<UInt8> {
 extend UIntNative <: JsonDeserializable<UIntNative> {
     public static func fromJson(r: JsonReader): UIntNative {
         let (res, overflow) = r.readUInt()
-        if (overflow || (!isNative64 && (res > UInt64(MAXVAL_UI32)))) {
+        if (overflow || res > UInt64(UIntNative.Max)) {
             throw OverflowException("Number is out of range for UIntNative.")
         }
         return UIntNative(res)
@@ -176,7 +175,9 @@ extend Float16 <: JsonDeserializable<Float16> {
 
 extend<T> Array<T> <: JsonDeserializable<Array<T>> where T <: JsonDeserializable<T> {
     public static func fromJson(r: JsonReader): Array<T> {
-        return ArrayList<T>.fromJson(r).toArray()
+        // The temporary list never escapes; hand off only its initialized prefix.
+        let values = ArrayList<T>.fromJson(r)
+        return unsafe { values.getRawArray()[..values.size] }
     }
 }
 

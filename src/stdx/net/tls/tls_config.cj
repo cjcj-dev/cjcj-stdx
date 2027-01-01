@@ -8,7 +8,6 @@
 
 package stdx.net.tls
 
-import stdx.crypto.x509.*
 import stdx.net.tls.common.*
 
 /**

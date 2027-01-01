@@ -11,7 +11,7 @@ package stdx.net.http
 import std.net.*
 import std.io.*
 import std.collection.*
-import std.sync.{Monitor, AtomicInt64, AtomicUInt32}
+import std.sync.{AtomicInt64, AtomicUInt32}
 import std.convert.Parsable
 import stdx.log.Logger
 
@@ -58,7 +58,7 @@ class ClientStream {
     var requestHasTrailer: Bool = false
     var requestBodySize: Int64 = -1
     // sync for 100-continue
-    let continueMonitor: Monitor = Monitor()
+    let continueMonitor = WaitQueue()
     var respHasTrailer = false
     let logger: Logger
     let decoder: Decoder
@@ -66,7 +66,7 @@ class ClientStream {
     // flow control
     var localWindow: AtomicUInt32
     var remoteWindow: AtomicInt64
-    let remoteWindowMonitor: Monitor = Monitor()
+    let remoteWindowMonitor = WaitQueue()
 
     // store header blocks, clear when read header end
     let headerfields = HeaderBlock()
@@ -99,41 +99,41 @@ class ClientStream {
     }
 
     func claimInitialHeaders(): ClientInitialHeadersState {
-        remoteWindowMonitor.lock()
+        remoteWindowMonitor.mutex.lock()
         match (initialHeadersState) {
             case InitialHeadersPending => initialHeadersState = InitialHeadersWriting
             case _ => ()
         }
         let state = initialHeadersState
-        remoteWindowMonitor.unlock()
+        remoteWindowMonitor.mutex.unlock()
         return state
     }
 
     func completeInitialHeaders(): ClientInitialHeadersState {
-        remoteWindowMonitor.lock()
+        remoteWindowMonitor.mutex.lock()
         match (initialHeadersState) {
             case InitialHeadersWriting => initialHeadersState = InitialHeadersSent
             case _ => ()
         }
         let state = initialHeadersState
-        remoteWindowMonitor.notifyAll()
-        remoteWindowMonitor.unlock()
+        remoteWindowMonitor.condition.notifyAll()
+        remoteWindowMonitor.mutex.unlock()
         return state
     }
 
 
     func waitForInitialHeaders(): Bool {
-        remoteWindowMonitor.lock()
+        remoteWindowMonitor.mutex.lock()
         while (true) {
             match (initialHeadersState) {
-                case InitialHeadersPending => remoteWindowMonitor.wait()
-                case InitialHeadersWriting => remoteWindowMonitor.wait()
+                case InitialHeadersPending => remoteWindowMonitor.condition.wait()
+                case InitialHeadersWriting => remoteWindowMonitor.condition.wait()
                 case _ => break
             }
         }
         let state = initialHeadersState
         let writeTimeout = timeout
-        remoteWindowMonitor.unlock()
+        remoteWindowMonitor.mutex.unlock()
         match (state) {
             case InitialHeadersSent | InitialHeadersPeerReset => return true
             case InitialHeadersRejected | InitialHeadersRejectedAfterClaim => return false
@@ -148,7 +148,7 @@ class ClientStream {
 
 
     func rejectInitialHeadersOnGoaway(): (ClientInitialHeadersState, Bool) {
-        remoteWindowMonitor.lock()
+        remoteWindowMonitor.mutex.lock()
         var closeStream = false
         match (initialHeadersState) {
             case InitialHeadersPending =>
@@ -160,14 +160,14 @@ class ClientStream {
             case _ => ()
         }
         let state = initialHeadersState
-        remoteWindowMonitor.notifyAll()
-        remoteWindowMonitor.unlock()
+        remoteWindowMonitor.condition.notifyAll()
+        remoteWindowMonitor.mutex.unlock()
         return (state, closeStream)
     }
 
 
     func failInitialHeaders(localAbort!: Bool): Unit {
-        remoteWindowMonitor.lock()
+        remoteWindowMonitor.mutex.lock()
         match (initialHeadersState) {
             case InitialHeadersRejected | InitialHeadersRejectedAfterClaim |
                 InitialHeadersPeerReset | InitialHeadersLocallyAborted => ()
@@ -178,12 +178,12 @@ class ClientStream {
                     initialHeadersState = InitialHeadersFailed
                 }
         }
-        remoteWindowMonitor.notifyAll()
-        remoteWindowMonitor.unlock()
+        remoteWindowMonitor.condition.notifyAll()
+        remoteWindowMonitor.mutex.unlock()
     }
 
     func handlePeerReset(errorCode: UInt32): Unit {
-        remoteWindowMonitor.lock()
+        remoteWindowMonitor.mutex.lock()
         resetCode = errorCode
         resetError = codeOf(errorCode)
         match (initialHeadersState) {
@@ -198,12 +198,12 @@ class ClientStream {
                 InitialHeadersLocallyAborted => ()
             case _ => initialHeadersState = InitialHeadersFailed
         }
-        remoteWindowMonitor.notifyAll()
-        remoteWindowMonitor.unlock()
+        remoteWindowMonitor.condition.notifyAll()
+        remoteWindowMonitor.mutex.unlock()
     }
 
     func markRequestBodyStarted(): ClientRequestBodyAction {
-        remoteWindowMonitor.lock()
+        remoteWindowMonitor.mutex.lock()
         let action = match (initialHeadersState) {
             case InitialHeadersSent =>
                 initialHeadersState = InitialHeadersBodyStarted
@@ -212,32 +212,32 @@ class ClientStream {
             case InitialHeadersRejected | InitialHeadersRejectedAfterClaim => ClientRequestBodyRetry
             case _ => ClientRequestBodyFail
         }
-        remoteWindowMonitor.unlock()
+        remoteWindowMonitor.mutex.unlock()
         return action
     }
 
     func isGoawayRejected(): Bool {
-        remoteWindowMonitor.lock()
+        remoteWindowMonitor.mutex.lock()
         let rejected = match (initialHeadersState) {
             case InitialHeadersRejected | InitialHeadersRejectedAfterClaim => true
             case _ => false
         }
-        remoteWindowMonitor.unlock()
+        remoteWindowMonitor.mutex.unlock()
         return rejected
     }
 
     func isPeerReset(): Bool {
-        remoteWindowMonitor.lock()
+        remoteWindowMonitor.mutex.lock()
         let peerReset = match (initialHeadersState) {
             case InitialHeadersPeerReset => true
             case _ => false
         }
-        remoteWindowMonitor.unlock()
+        remoteWindowMonitor.mutex.unlock()
         return peerReset
     }
 
     func expireWriteTimeout(error: HttpTimeoutException): Bool {
-        remoteWindowMonitor.lock()
+        remoteWindowMonitor.mutex.lock()
         var shouldTimeout = false
         if (!requestWriteFinished) {
             shouldTimeout = match (initialHeadersState) {
@@ -250,16 +250,16 @@ class ClientStream {
                     true
             }
         }
-        remoteWindowMonitor.notifyAll()
-        remoteWindowMonitor.unlock()
+        remoteWindowMonitor.condition.notifyAll()
+        remoteWindowMonitor.mutex.unlock()
         return shouldTimeout
     }
 
     func completeRequestWrite(): ?HttpTimeoutException {
-        remoteWindowMonitor.lock()
+        remoteWindowMonitor.mutex.lock()
         requestWriteFinished = true
         let writeTimeout = timeout
-        remoteWindowMonitor.unlock()
+        remoteWindowMonitor.mutex.unlock()
         return writeTimeout
     }
 
@@ -274,14 +274,14 @@ class ClientStream {
     }
 
     func shouldStopRequestBody(): Bool {
-        remoteWindowMonitor.lock()
+        remoteWindowMonitor.mutex.lock()
         let shouldStop = match (initialHeadersState) {
             case InitialHeadersRejected | InitialHeadersRejectedAfterClaim |
                 InitialHeadersPeerReset | InitialHeadersFailed |
                 InitialHeadersLocallyAborted => true
             case _ => false
         }
-        remoteWindowMonitor.unlock()
+        remoteWindowMonitor.mutex.unlock()
         return shouldStop
     }
 
@@ -546,13 +546,13 @@ class ClientStream {
      */
     private func blockForWindowUpdate(): Int64 {
         while (remoteWindow.load() <= 0 && status != Closed && !(engineConn?.quit ?? false)) {
-            remoteWindowMonitor.lock()
+            remoteWindowMonitor.mutex.lock()
             httpLogDebug(
                 logger,
                 "[ClientStream#blockForWindowUpdate] stream wait for window update, current window:${remoteWindow.load()}, stream.status: ${status}"
             )
-            remoteWindowMonitor.wait(timeout: Duration.millisecond * 10)
-            remoteWindowMonitor.unlock()
+            remoteWindowMonitor.condition.wait(timeout: Duration.millisecond * 10)
+            remoteWindowMonitor.mutex.unlock()
         }
 
         return min(Int64(engine.remoteSettings[SettingsMaxFrameSize.code]), remoteWindow.load())
@@ -621,15 +621,15 @@ class ClientStream {
 
     /* wait up to 1s, if receive response end waiting immediately */
     private func waitContinue() {
-        continueMonitor.lock()
-        continueMonitor.wait(timeout: Duration.second)
-        continueMonitor.unlock()
+        continueMonitor.mutex.lock()
+        continueMonitor.condition.wait(timeout: Duration.second)
+        continueMonitor.mutex.unlock()
     }
 
     private func notifyContinue() {
-        continueMonitor.lock()
-        continueMonitor.notifyAll()
-        continueMonitor.unlock()
+        continueMonitor.mutex.lock()
+        continueMonitor.condition.notifyAll()
+        continueMonitor.mutex.unlock()
     }
 
     /* use only when this stream is a push promised stream */
@@ -1070,9 +1070,9 @@ class ClientStream {
         }
         remoteWindow.fetchAdd(Int64(frame.increment))
         // locked at func writeRequest write body
-        remoteWindowMonitor.lock()
-        remoteWindowMonitor.notifyAll()
-        remoteWindowMonitor.unlock()
+        remoteWindowMonitor.mutex.lock()
+        remoteWindowMonitor.condition.notifyAll()
+        remoteWindowMonitor.mutex.unlock()
     }
 
     /**************************************** closing  ****************************************/
@@ -1118,12 +1118,12 @@ class ClientStream {
 
     func closeConn() {
         engineConn?.close()
-        continueMonitor.lock()
-        continueMonitor.notifyAll()
-        continueMonitor.unlock()
-        remoteWindowMonitor.lock()
-        remoteWindowMonitor.notifyAll()
-        remoteWindowMonitor.unlock()
+        continueMonitor.mutex.lock()
+        continueMonitor.condition.notifyAll()
+        continueMonitor.mutex.unlock()
+        remoteWindowMonitor.mutex.lock()
+        remoteWindowMonitor.condition.notifyAll()
+        remoteWindowMonitor.mutex.unlock()
         engine.wakeWindowWaiters()
     }
 }
@@ -1224,11 +1224,6 @@ class Http2ClientEngineConn <: StreamingSocket {
     public func write(bytes: Array<UInt8>): Unit {
         // frames are written later by another thread, the caller may reuse its buffer before that
         stream.writeWithinWindow(bytes.clone())
-    }
-
-    /* for websocket close*/
-    func writeWebSocketReset(): Unit {
-        outputQueue.send(RstStreamFrame(streamId, Cancel.code), MESSAGE_PRIORITY)
     }
 
     /* receive field blocks (from encoder), send frames */

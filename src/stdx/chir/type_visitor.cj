@@ -49,6 +49,7 @@ public abstract class TypeVisitor {
      * @return Visitor control mode for this node.
      */
     public open func action(ty: Type): TypeActionMode {
+        let _ = ty
         return TypeActionMode.CONTINUE
     }
 }

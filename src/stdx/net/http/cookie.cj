@@ -16,32 +16,6 @@ private class CookieText {
     CookieText(let value: String) {}
 }
 
-/**
- * let isTokenTableArr: Array<Rune> = [
- *   r'!', r'#', r'$', r'%', r'&', r'\'', r'*', r'+', r'-', r'.',
- *   r'0', r'1', r'2', r'3', r'4', r'5', r'6', r'7', r'8', r'9',
- *   r'A', r'B', r'C', r'D', r'E', r'F', r'G', r'H', r'I', r'J', r'K', r'L', r'M', r'N', r'O', r'P', r'Q', r'R', r'S', r'T', r'U', r'V', r'W', r'X', r'Y', r'Z',
- *   r'^', r'_', r'`',
- *   r'a', r'b', r'c', r'd', r'e', r'f', r'g', r'h', r'i', r'j', r'k', r'l', r'm', r'n', r'o', r'p', r'q', r'r', r's', r't', r'u', r'v', r'w', r'x', r'y', r'z',
- *   r'|', r'~'
- * ]
- * token        = 1*tchar
- * tchar        = "!" / "#" / "$" / "%" / "&" / "'" / "*"
- *              / "+" / "-" / "." / "^" / "_" / "`" / "|" / "~"
- *              / DIGIT / ALPHA
- *              ; any VCHAR, except delimiters
- * RFC 9110 5.6.2.
- * the ISTOKENTABLE come from isTokenTableArr
- */
-let ISTOKENTABLE: Array<Bool> = [false, false, false, false, false, false, false, false, false, false, false, false,
-    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-    false, false, false, false, false, true, false, true, true, true, true, true, false, false, true, true, false, true,
-    true, false, true, true, true, true, true, true, true, true, true, true, false, false, false, false, false, false,
-    false, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
-    true, true, true, true, true, true, true, true, false, false, false, true, true, true, true, true, true, true, true,
-    true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
-    true, true, false, true, false, true]
-
 public class Cookie {
     var _cookieName: String
     var _cookieValue: String
@@ -222,21 +196,7 @@ func isCookieNameValid(name: String): Bool {
     if (name.isEmpty()) {
         return false
     }
-    // if all characters in the string are within the range of ISTOKENTABLE, true is returned
     return isTokenString(name)
-}
-
-/**
- * token        = 1*tchar
- * tchar        = "!" / "#" / "$" / "%" / "&" / "'" / "*"
- *              / "+" / "-" / "." / "^" / "_" / "`" / "|" / "~"
- *              / DIGIT / ALPHA
- *              ; any VCHAR, except delimiters
- * RFC 9110 5.6.2.
- */
-func isTokenByte(b: Byte): Bool {
-    let n = Int64(b)
-    return n >= 0 && n < ISTOKENTABLE.size && ISTOKENTABLE[n]
 }
 
 /**

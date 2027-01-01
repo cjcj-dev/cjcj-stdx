@@ -628,8 +628,6 @@ public class TlsSocket <: TlsConnection & Equatable<TlsSocket> & Hashable {
     private func handleAccepted(socket: StreamingSocket, timeout: Duration,
         cfg: KeylessTlsServerConfig, sessionContext: ?TlsServerSession): SocketConnected {
         unsafe {
-            let (cert, _) = cfg.serverCertificate
-            let leafCert = cert[0]
             let timeoutsBefore = (socket.readTimeout, socket.writeTimeout)
             socket.writeTimeout = timeout
             socket.readTimeout = timeout

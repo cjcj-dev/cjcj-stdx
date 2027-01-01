@@ -9,9 +9,7 @@
 package stdx.unittest.data
 
 import std.unittest.common.*
-import std.convert.*
 import std.fs.*
-import std.math.*
 import std.collection.*
 import std.io.*
 import stdx.serialization.serialization.*

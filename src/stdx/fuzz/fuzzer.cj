@@ -16,7 +16,7 @@ package stdx.fuzz
 
 import std.collection.ArrayList
 import std.convert.Parsable
-import std.process.*
+import std.env.getCommandLine
 
 public let FUZZ_VERSION: String = "1.0.0"
 var g_fuzzer: Option<Fuzzer> = None
@@ -60,12 +60,12 @@ public class Fuzzer {
     /**
      * Create a new Fuzzer.
      * Construction with targetFunction.
-     * The launch arguments of fuzzer is `Process.current.arguments`.
+     * Uses the current command line as fuzzer arguments.
      *
      * @param targetFunction A function input is a UInt8 Array.
      */
     public init(targetFunction: (Array<UInt8>) -> Int32) {
-        this(targetFunction, Process.current.arguments)
+        this(targetFunction, getCommandLine())
     }
 
     /**
@@ -85,12 +85,12 @@ public class Fuzzer {
     /**
      * Create a new Fuzzer.
      * Construction with targetFunction.
-     * The launch arguments of fuzzer is `Process.current.arguments`.
+     * Uses the current command line as fuzzer arguments.
      *
      * @param targetFunction A function input is `fuzz.FuzzDataProvider` object.
      */
     public init(targetFunction: (FuzzDataProvider) -> Int32) {
-        this(targetFunction, Process.current.arguments)
+        this(targetFunction, getCommandLine())
     }
 
     /**
@@ -243,7 +243,7 @@ public class FuzzerBuilder {
     var ftype = ArrayFunc
 
     // By default, parameters are transferred through the command line.
-    var args: Array<String> = Process.current.arguments
+    var args: Array<String> = getCommandLine()
 
     /**
      * Create a new FuzzerBuilder.

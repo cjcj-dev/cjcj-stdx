@@ -1863,7 +1863,7 @@ public class LitConstRuneExpr <: LitConstExpr {
         super(SyntaxNodeImplCreator.createLitConstRuneExprImpl(kind, rawValue, isSingleQuote, comments: comments), kind,
             rawValue)
         let startPos = DEFAULT_START_POS
-        let redNode = translateRoot<LitConstRuneExpr>(nodeImpl, startPos)
+        let _ = translateRoot<LitConstRuneExpr>(nodeImpl, startPos)
 
         this.startPos = startPos
         this.isSingleQuote_ = isSingleQuote
@@ -2025,7 +2025,6 @@ public class LitConstStrExpr <: LitConstExpr {
                 index: propInfos.strPartExprsPropInfo.index)
             while (!lp.isEnd()) {
                 var impl = lp.consumeRequired()
-                var currentPos = startPos + lp.offset
 
                 match (impl.kind) {
                     case SyntaxNodeKind.InterpolationExpr =>

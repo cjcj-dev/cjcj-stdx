@@ -1492,7 +1492,7 @@ public class GenericParam <: Decl {
     public init(name: String, comments!: Array<Comment> = []) {
         super(SyntaxNodeImplCreator.createGenericParamImpl(name, comments: comments))
         let startPos = DEFAULT_START_POS
-        let redNode = translateRoot<GenericParam>(nodeImpl, startPos)
+        let _ = translateRoot<GenericParam>(nodeImpl, startPos)
 
         this.name_ = name
     }

@@ -27,7 +27,7 @@ class SPMCLevelQueue<T> {
 
     let sendqSizes: Array<AtomicInt64>
 
-    let recvMon: Monitor = Monitor()
+    let recvMon = WaitQueue()
     let recvqSize: AtomicInt64 = AtomicInt64(0)
 
     init(levels: Int64, reverse!: Bool = false) {
@@ -54,9 +54,9 @@ class SPMCLevelQueue<T> {
             if (recvqSize.load() == 0) {
                 return true
             }
-            synchronized(recvMon) {
+            synchronized(recvMon.mutex) {
                 if (recvqSize.load() != 0) {
-                    recvMon.notify()
+                    recvMon.condition.notify()
                 }
             }
             return true
@@ -70,13 +70,13 @@ class SPMCLevelQueue<T> {
                 return v
             }
 
-            synchronized (recvMon) {
+            synchronized(recvMon.mutex) {
                 if (isClosed()) {
                     return None
                 }
                 recvqSize.fetchAdd(1)
                 if (bufferEmpty()) {
-                    recvMon.wait(timeout: Duration.second)
+                    recvMon.condition.wait(timeout: Duration.second)
                 }
                 recvqSize.fetchAdd(-1)
             }
@@ -90,10 +90,10 @@ class SPMCLevelQueue<T> {
             return v
         }
 
-        synchronized (recvMon) {
+        synchronized(recvMon.mutex) {
             recvqSize.fetchAdd(1)
             if (bufferEmpty()) {
-                recvMon.wait(timeout: timeout)
+                recvMon.condition.wait(timeout: timeout)
             }
             recvqSize.fetchAdd(-1)
         }
@@ -115,7 +115,7 @@ class SPMCLevelQueue<T> {
     }
 
     func close(): Unit {
-        synchronized (recvMon) {
+        synchronized(recvMon.mutex) {
             for (priority in 0..levels) {
                 queues[priority].close()
                 sendqSizes[priority].store(0)
@@ -123,7 +123,7 @@ class SPMCLevelQueue<T> {
             size.store(0)
             closed.store(true)
 
-            recvMon.notifyAll()
+            recvMon.condition.notifyAll()
         }
     }
 

@@ -68,13 +68,6 @@ struct TarHeaderBuffer {
         readExactly(stream, buffer)
     }
 
-    init(buffer: Array<UInt8>) {
-        if (buffer.size != SIZE) {
-            throw TarException("Invalid buffer size: '${buffer.size}', expected '${SIZE}'.")
-        }
-        this.buffer = buffer
-    }
-
     init() {
         buffer = Array<UInt8>(SIZE, repeat: 0)
     }

@@ -96,19 +96,8 @@ class TimerWheel {
         minCount = Array<UInt32>(BUCKET_COUNT, repeat: 0u32)
     }
 
-    prop size: Int64 {
-        get() { _len }
-    }
-
     func isEmpty(): Bool {
         _len == 0
-    }
-
-    func dueOf(slot: Int64): ?UInt64 {
-        if (slot < 0 || slot >= buckets.size || buckets[slot] == BUCKET_UNARMED) {
-            return None
-        }
-        return Some(slots[slot].due)
     }
 
     private func ensureCapacity(slot: Int64): Unit {
@@ -155,18 +144,6 @@ class TimerWheel {
                 }
                 unlinkSlot(slot)
         }
-    }
-
-    func next(): ?UInt64 {
-        let b = firstBucket()
-        if (b == BUCKET_COUNT) {
-            return None
-        }
-        if (!isDirty(b)) {
-            return Some(minDue[b])
-        }
-        let (best, _) = scanBucketMin(b)
-        return Some(best)
     }
 
     func nextCached(): ?UInt64 {

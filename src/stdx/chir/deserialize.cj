@@ -75,7 +75,6 @@ class CHIRDeserializerImpl {
         this.pkgFormat = pkgFormat
         let accessLevel = deserializePackageAccessLevel(pkgFormat.GetPkgAccessLevel())
         this.pkg = Package(pkgFormat.GetName(), accessLevel)
-        let valuesSize = pkgFormat.GetValuesSize() + 1
     }
 
     func run() : Unit {
@@ -260,10 +259,6 @@ class CHIRDeserializerImpl {
             case CHIRFormat_CHIRTypeKind.CHIRTypeKind_FUNC => TypeKind.Func
             case CHIRFormat_CHIRTypeKind.CHIRTypeKind_VOID => throw IllegalArgumentException("Cannot convert 'CHIRTypeKind.CHIRTypeKind_VOID' to 'TypeKind'.")
         }
-    }
-
-    private func getBasicTypeFromBuilder(typeFormat: UInt32, modal!: ModalInfo = ModalInfo()): Option<Type> {
-        return getBasicTypeFromBuilder(EnumValuesCHIRFormat_CHIRTypeKind(UInt8(typeFormat)), modal)
     }
 
     private func getType(id: UInt32): Type {
@@ -1047,7 +1042,6 @@ class CHIRDeserializerImpl {
             case CHIRFormat_OverflowStrategy.OverflowStrategy_THROWING => OverflowStrategy.Throwing
             case CHIRFormat_OverflowStrategy.OverflowStrategy_SATURATING => OverflowStrategy.Saturating
             case CHIRFormat_OverflowStrategy.OverflowStrategy_NA => OverflowStrategy.NA
-            case _ => throw CHIRException("Unsupported OverflowStrategy '${EnumCHIRFormat_OverflowStrategyValues(strategy)}'.")
         }
     }
 
@@ -1437,7 +1431,6 @@ class CHIRDeserializerImpl {
             case CHIRFormat_IntrinsicKind.IntrinsicKind_REFERENCE_NANO_TIME => IntrinsicKind.ReferenceNanoTime
             case CHIRFormat_IntrinsicKind.IntrinsicKind_REGISTER_FINALIZER => IntrinsicKind.RegisterFinalizer
 
-            case _ => throw IllegalArgumentException("Unsupported intrinsic kind '${EnumCHIRFormat_IntrinsicKindValues(kind)}'.")
         }
     }
 
@@ -1802,7 +1795,7 @@ class CHIRDeserializerImpl {
     }
 
     private func deserializeGetRTTIStatic(exprFormat: CHIRFormat_GetRTTIStatic): GetRTTIStatic {
-        let base = requiredField(exprFormat.GetBase())
+        let _ = requiredField(exprFormat.GetBase())
         let rttiType = getType(exprFormat.GetRttiType())
         return GetRTTIStatic(rttiType)
     }
@@ -1997,7 +1990,7 @@ class CHIRDeserializerImpl {
 
         // Set CustomType
         let typeId = customTypeDefFormat.GetType()
-        if (let Some(v) <- tryGetTypeAs<CustomType>(customTypeDefFormat.GetType())) {
+        if (let Some(v) <- tryGetTypeAs<CustomType>(typeId)) {
             customTypeDef._type = v
         }
 

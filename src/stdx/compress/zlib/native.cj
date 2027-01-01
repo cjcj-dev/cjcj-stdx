@@ -14,57 +14,9 @@
  */
 package stdx.compress.zlib
 
-@When[os == "Windows" || (arch != "x86_64" && arch != "aarch64")]
+// Only zlib accesses the stream fields; the Cangjie side owns an opaque pointer.
 @C
-struct ZlibStream {
-    var nextIn: CPointer<UInt8>
-    var availIn: UInt32
-    var totalIn: UInt32
-    var nextOut: CPointer<UInt8>
-    var availOut: UInt32
-    var totalOut: UInt32
-    init(
-        nextIn!: CPointer<UInt8>,
-        availIn!: UInt32,
-        totalIn!: UInt32,
-        nextOut!: CPointer<UInt8>,
-        availOut!: UInt32,
-        totalOut!: UInt32
-    ) {
-        this.nextIn = nextIn
-        this.availIn = availIn
-        this.totalIn = totalIn
-        this.nextOut = nextOut
-        this.availOut = availOut
-        this.totalOut = totalOut
-    }
-}
-
-@When[os != "Windows" && (arch == "x86_64" || arch == "aarch64")]
-@C
-struct ZlibStream {
-    var nextIn: CPointer<UInt8>
-    var availIn: UInt32
-    var totalIn: UInt64
-    var nextOut: CPointer<UInt8>
-    var availOut: UInt32
-    var totalOut: UInt64
-    init(
-        nextIn!: CPointer<UInt8>,
-        availIn!: UInt32,
-        totalIn!: UInt64,
-        nextOut!: CPointer<UInt8>,
-        availOut!: UInt32,
-        totalOut!: UInt64
-    ) {
-        this.nextIn = nextIn
-        this.availIn = availIn
-        this.totalIn = totalIn
-        this.nextOut = nextOut
-        this.availOut = availOut
-        this.totalOut = totalOut
-    }
-}
+struct ZlibStream {}
 
 @FastNative
 foreign func CJ_CreateZlibStream(): CPointer<ZlibStream>

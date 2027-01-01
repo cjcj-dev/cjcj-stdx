@@ -9,7 +9,6 @@
 package stdx.crypto.keys
 
 import std.sync.AtomicReference
-import stdx.crypto.digest.*
 import stdx.crypto.common.*
 
 public enum Curve {

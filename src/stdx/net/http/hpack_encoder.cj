@@ -112,8 +112,8 @@ class Encoder {
         bufPos = 0
         let trace = logger.enabled(LogLevel.TRACE)
         let hasSensitive = hasSensitiveFields.load()
-        let neverIndexAll = sensitiveOverflow.load()
-        let maxListSize = _maxHeaderListSize.load()
+        let neverIndexAll = isSensitiveOverflow()
+        let maxListSize = maxHeaderListSize
 
         // Validate total header list size before applying pending table size
         // updates, inserting entries into the dynamic table, or flushing bytes
@@ -320,16 +320,6 @@ class Encoder {
                 sensitiveFieldsBytes += name.size
             }
             hasSensitiveFields.store(true)
-        }
-    }
-
-    func setInsensitive(headerField: HeaderField) {
-        let name = headerField[0]
-        synchronized(settingsMtx) {
-            if (sensitiveFields.remove(name)) {
-                sensitiveFieldsBytes -= name.size
-            }
-            hasSensitiveFields.store(sensitiveOverflow.load() || !sensitiveFields.isEmpty())
         }
     }
 

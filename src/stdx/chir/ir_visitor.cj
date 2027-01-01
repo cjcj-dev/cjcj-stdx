@@ -87,6 +87,7 @@ public abstract class CHIRVisitor {
      * @return Visitor control mode for this node.
      */
     public open func action(ty: Expression): IRActionMode {
+        let _ = ty
         return IRActionMode.Continue
     }
 }

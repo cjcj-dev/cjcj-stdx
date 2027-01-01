@@ -14,16 +14,20 @@ public class NoopLogger <: Logger {
         get() {
             LogLevel.OFF
         }
-        set(v) { // cjlint-ignore !G.FUN.02
-        }
+        set(v) { let _ = v }
     }
-    public func log(record: LogRecord): Unit {} // cjlint-ignore !G.FUN.02
+    public func log(record: LogRecord): Unit { let _ = record }
 
-    public func log(level: LogLevel, message: String, attrs: Array<Attr>): Unit {} // cjlint-ignore !G.FUN.02
+    public func log(level: LogLevel, message: String, attrs: Array<Attr>): Unit {
+        let _ = (level, message, attrs)
+    }
 
-    public func log(level: LogLevel, message: () -> String, attrs: Array<Attr>): Unit {} // cjlint-ignore !G.FUN.02
+    public func log(level: LogLevel, message: () -> String, attrs: Array<Attr>): Unit {
+        let _ = (level, message, attrs)
+    }
 
-    public func withAttrs(attrs: Array<Attr>): Logger { // cjlint-ignore !G.FUN.02
+    public func withAttrs(attrs: Array<Attr>): Logger {
+        let _ = attrs
         return this
     }
 

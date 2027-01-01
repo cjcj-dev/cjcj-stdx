@@ -30,11 +30,4 @@ enum Index <: ToString {
             case NoneIndex => "None"
         }
     }
-
-    func isNone(): Bool {
-        return match (this) {
-            case NoneIndex => true
-            case _ => false
-        }
-    }
 }

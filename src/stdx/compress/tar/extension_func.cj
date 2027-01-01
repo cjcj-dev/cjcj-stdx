@@ -99,6 +99,7 @@ extend Directory {
     }
 }
 
+@When[os == "Windows" || test]
 extend Array<Byte> {
     func equalsIgnoreCaseAndSlash(that: String): Bool {
         for (i in 0..this.size) {
@@ -116,6 +117,7 @@ extend Array<Byte> {
     }
 }
 
+@When[os == "Windows" || test]
 func isSlash(b: Byte) {
     return b == b'/' || b == b'\\'
 }

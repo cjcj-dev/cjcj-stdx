@@ -30,6 +30,11 @@ func writesDoNotRetainCallerBuffer() {
             writer.write(buffer[..size])
             if (size == 513) { writer.flush() }
         }
+        for (i in 0..18) {
+            buffer.fill(Byte(i))
+            original.write(buffer[..256])
+            writer.write(buffer[..256])
+        }
         buffer.fill(0)
         writer.close()
         writer.close()

@@ -11,7 +11,6 @@ package stdx.net.http
 import std.net.*
 import std.sync.*
 import std.collection.*
-import std.convert.Parsable
 import stdx.encoding.url.*
 import stdx.net.tls.common.*
 import stdx.log.*
@@ -115,9 +114,8 @@ class HttpClient2 <: HttpClient {
         let response = try {
             httpEngine.request(req)
         } catch (e: Exception) {
-            if (retryOnDeadConn && engineReused && isIdempotentMethod(req.method)
-                && (httpEngine.quit.load() || httpEngine.conn.isClosed())
-                && !httpEngine.receivedGoaway.load()) {
+            if (retryOnDeadConn && engineReused && isIdempotentMethod(req.method) &&
+                (httpEngine.quit.load() || httpEngine.conn.isClosed()) && !httpEngine.receivedGoaway.load()) {
                 httpLogDebug(logger,
                     "[HttpClient2#request] dead engine detected, reconnect and resend request")
                 // mark the engine dead so the engine selection below rebuilds it
@@ -326,8 +324,8 @@ class HttpClient2 <: HttpClient {
     // and HTTP/2 clients behind one Client each emit their own warning) so the bypass is visible.
     // The one-shot flag is consumed only when the warning is actually emitted.
     private func warnIfCrossSchemeProxyIgnored(url: URL): Unit {
-        if (client.httpProxy.isEmpty() || !logger.enabled(LogLevel.WARN)
-            || !crossSchemeProxyWarned.compareAndSwap(false, true)) {
+        if (client.httpProxy.isEmpty() || !logger.enabled(LogLevel.WARN) ||
+            !crossSchemeProxyWarned.compareAndSwap(false, true)) {
             return
         }
         httpLogWarn(logger,
@@ -523,7 +521,7 @@ class HttpClientEngine2 {
                 }
                 // FieldsFrame / DataFrame: preserve stream-ID ordering for streams not yet opened
                 if ((frame is FieldsFrame || frame is DataFrame) && frame.streamId > lastSendId + 2) {
-                    let list = cacheMap.getIfAbsent(frame.streamId, ArrayList<Frame>())
+                    let list = cacheMap.computeIfAbsent(frame.streamId) { _ => ArrayList<Frame>() }
                     list.add(frame)
                     continue
                 }
@@ -625,7 +623,7 @@ class HttpClientEngine2 {
                 // only headers can hit this if , mustn`t happen in trailers
                 // cache headers, resend when previous header is sent
                 if (frame.streamId > lastSendId + 2) {
-                    let list = cacheMap.getIfAbsent(frame.streamId, ArrayList<Frame>())
+                    let list = cacheMap.computeIfAbsent(frame.streamId) { _ => ArrayList<Frame>() }
                     list.add(frame)
                     return -1
                 }
@@ -689,7 +687,7 @@ class HttpClientEngine2 {
             case frame: DataFrame =>
                 // cache data frame, if id bigger than last sent,put it in cache map
                 if (frame.streamId > lastSendId + 2) {
-                    let list = cacheMap.getIfAbsent(frame.streamId, ArrayList<Frame>())
+                    let list = cacheMap.computeIfAbsent(frame.streamId) { _ => ArrayList<Frame>() }
                     list.add(frame)
                     return -1
                 }
@@ -1164,9 +1162,9 @@ class HttpClientEngine2 {
                 }
                 stream.status = Closed
                 stream.closeConn()
-                stream.remoteWindowMonitor.lock()
-                stream.remoteWindowMonitor.notify()
-                stream.remoteWindowMonitor.unlock()
+                stream.remoteWindowMonitor.mutex.lock()
+                stream.remoteWindowMonitor.condition.notify()
+                stream.remoteWindowMonitor.mutex.unlock()
                 stream.writeTimer.cancel()
                 stream.readTimer.cancel()
             }
@@ -1434,9 +1432,9 @@ class HttpClientEngine2 {
                 } else {
                     stream.remoteWindow.fetchAdd(increment)
                     if (increment > 0) {
-                        stream.remoteWindowMonitor.lock()
-                        stream.remoteWindowMonitor.notifyAll()
-                        stream.remoteWindowMonitor.unlock()
+                        stream.remoteWindowMonitor.mutex.lock()
+                        stream.remoteWindowMonitor.condition.notifyAll()
+                        stream.remoteWindowMonitor.mutex.unlock()
                     }
                 }
             }

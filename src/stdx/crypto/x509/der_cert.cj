@@ -240,15 +240,6 @@ struct ByteArrayResult {
 }
 
 /**
- * Store the Array<CString> result from C side.
- */
-@C
-struct StringArrayResult {
-    var buffer: CPointer<CString> = CPointer()
-    var size: UIntNative = 0
-}
-
-/**
  * Store the Array<UInt64> result from C side.
  */
 @C
@@ -260,23 +251,6 @@ struct UInt16Result {
 /**
  * Free the memory of temporary result from C side.
  */
-func freeX509Result(data: CPointer<StringArrayResult>) {
-    if (data.isNull()) {
-        throw X509Exception("Null pointer encountered.")
-    }
-
-    let result: StringArrayResult = unsafe { data.read() }
-    let size = Int64(result.size)
-    if (size > 0) {
-        let buffer: CPointer<CString> = result.buffer
-        for (i in 0..size) {
-            unsafe { LibC.free(buffer.read(i)) }
-        }
-        unsafe { LibC.free(buffer) }
-    }
-    unsafe { LibC.free(data) }
-}
-
 func freeX509Result(data: CPointer<ByteArrayResult>) {
     if (data.isNull()) {
         throw X509Exception("Null pointer encountered.")
@@ -311,41 +285,6 @@ func freeX509Result(data: CPointer<UInt16Result>) {
         unsafe { LibC.free(result.buffer) }
     }
     unsafe { LibC.free(data) }
-}
-
-/**
- * Clone the result from C side and free memory.
- */
-func cloneAndFreeX509Result(data: CPointer<StringArrayResult>): Array<String> {
-    if (data.isNull()) {
-        throw X509Exception("Null pointer encountered.")
-    }
-
-    let result: StringArrayResult = unsafe { data.read() }
-    let size = Int64(result.size)
-    if (size <= 0) {
-        freeX509Result(data)
-        return Array<String>()
-    }
-    try {
-        let buffer = result.buffer
-        if (buffer.isNull()) {
-            throw X509Exception("Null pointer encountered.")
-        }
-        return Array<String>(size) {i => bufferToString(buffer, i)}
-    } finally {
-        freeX509Result(data)
-    }
-}
-
-private func bufferToString(buffer: CPointer<CString>, i: Int64): String {
-    return unsafe {
-        if (buffer.read(i).isNull()) {
-            ""
-        } else {
-            buffer.read(i).toString()
-        }
-    }
 }
 
 /**

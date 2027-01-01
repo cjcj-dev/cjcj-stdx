@@ -298,15 +298,6 @@ public class HttpRequestBuilder {
     }
 
     /**
-     * For server to set remote address, in order to record the client, which has sent the request.
-     */
-    @When[arch != "wasm32"]
-    func remoteAddr(addr: RequestAddress): HttpRequestBuilder {
-        _remoteAddr = addr
-        return this
-    }
-
-    /**
      * Sets the method to "GET", an alternative of method("GET") for convenience.
      *
      * @return HttpRequestBuilder whose method has been set to GET.

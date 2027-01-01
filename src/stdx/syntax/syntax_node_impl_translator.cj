@@ -9,10 +9,9 @@
 package stdx.syntax
 
 import std.collection.{ArrayList, collectArray, map}
-import std.convert
 
 @When[!debug]
-private func fail(info: String) {
+private func fail(_: String) {
 }
 
 @When[debug]
@@ -158,7 +157,7 @@ class SyntaxNodeImplTranslator {
             case SyntaxNodeKind.FuncParam => transFuncParam(node, startPos, parent)
             case SyntaxNodeKind.LambdaParam => transLambdaParam(node, startPos, parent)
             case SyntaxNodeKind.ParameterList => transParameterList(node, startPos, parent)
-            case SyntaxNodeKind.ImportSpec => transImportList(node, startPos, parent)
+            case SyntaxNodeKind.ImportSpec => transImportList(node, startPos)
             case SyntaxNodeKind.LineStringLiteral | SyntaxNodeKind.MultiLineStringLiteral
                 | SyntaxNodeKind.MultiLineRawStringLiteral => transStringLitConstExpr(node, startPos, parent)
             case SyntaxNodeKind.RuneLiteral => transLitConstRuneExpr(node, startPos, parent)
@@ -614,7 +613,7 @@ class SyntaxNodeImplTranslator {
         if (let Some(v) <- lp.lookAndConsume(SyntaxNodeKind.ColonToken)) {
             colonPos = startPos + lp.offset
             lp.offset.move(v.offset)
-            let tyAnnoNode = lp.consume()
+            let _ = lp.consume()
             typeAnnotationPropInfo = PropInfo(lp.cur - 1, lp.offset)
         }
 
@@ -806,11 +805,9 @@ class SyntaxNodeImplTranslator {
         ImportMulti(node, startPos, parent, posInfo, propInfo, posInfo1, prefixes, commentsPropInfos)
     }
 
-    private func transImportList(node: NonTerminal, startPos: CodePosition, parent: ?SyntaxTreeNode): ImportList {
+    private func transImportList(node: NonTerminal, startPos: CodePosition): ImportList {
         // BNF: importModifier? NL* IMPORT NL* importContent end+
         let lp = LocalParser(node.children)
-        var modifier: ?Modifier = None
-        var content: ?ImportContent = None
         var kind = ImportKind.Alias
         var contentsPropInfo = PropInfo()
         var modifierPropInfo: ?PropInfo = None
@@ -1246,7 +1243,6 @@ class SyntaxNodeImplTranslator {
         if (let Some(v) <- lp.lookAndConsume(SyntaxNodeKind.AnnotationList)) {
             lp.offset.move(v.offset)
         }
-        var modifiers = Array<Modifier>()
         if (let Some(v) <- lp.lookAndConsume(SyntaxNodeKind.ModifierList)) {
             lp.offset.move(v.offset)
         }
@@ -1345,7 +1341,7 @@ class SyntaxNodeImplTranslator {
             assignPos = startPos + lp.offset
             lp.offset.move(v.offset)
         }
-        let tyAnnoNode = lp.consume()
+        let _ = lp.consume()
         let tyAnnoPropInfo = PropInfo(lp.cur - 1, lp.offset)
 
         let propInfo = TypeAliasPropInfos(tyAnnoPropInfo, typeParametersPropInfo)
@@ -1946,7 +1942,6 @@ class SyntaxNodeImplTranslator {
         var delimiterNum = 0
         var isSingleQuote = false
         var rawValue = ""
-        var strPartExprs = ArrayList<StrLiteralPart>()
         var findStart = false
         var strPartExprsPropInfo = PropInfo()
 
@@ -2500,7 +2495,6 @@ class SyntaxNodeImplTranslator {
     private func transMemberAccess(node: NonTerminal, startPos: CodePosition, parent: ?SyntaxTreeNode): MemberAccess {
         // BNF: base.field
         var basePropInfo = PropInfo()
-        var field: ?SymbolRef = None
         var dotPos = CodePosition()
         let lp = LocalParser(node.children)
 
@@ -3097,7 +3091,6 @@ class SyntaxNodeImplTranslator {
             lParenPos = startPos + lp.offset
             lp.moveOffset(v)
         }
-        var findFirst = false
         while (let Some(kind) <- lp.look([SyntaxNodeKind.QuoteTokenExpr, SyntaxNodeKind.QuoteInterpolationExpr])) {
             let node = lp.consume(kind: kind)
             tokensOrRefExprPropInfo.add(PropInfo(lp.cur - 1, lp.offset))
@@ -3226,7 +3219,6 @@ class SyntaxNodeImplTranslator {
         matchCasesLCurlPos = startPos + lp.offset
         lp.moveOffset(curNode)
         var matchCasesPropInfo = ArrayList<PropInfo>()
-        var findFirstCase = false
         while (!lp.look(SyntaxNodeKind.RCurlToken)) {
             curNode = lp.consume()
             matchCasesPropInfo.add(PropInfo(lp.cur - 1, lp.offset))

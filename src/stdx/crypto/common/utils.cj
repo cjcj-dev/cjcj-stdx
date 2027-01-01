@@ -8,12 +8,13 @@
 
 package stdx.crypto.common
 
+import std.collection.ArrayList
+
 protected class ArrayBuilder<T> {
-    private var items: Array<?T>
-    private var tSize = 0
+    private let items: ArrayList<T>
 
     protected init(capacity: Int64) {
-        items = Array<?T>(capacity, repeat: None)
+        items = ArrayList<T>(capacity)
     }
 
     protected init() {
@@ -21,30 +22,15 @@ protected class ArrayBuilder<T> {
     }
 
     protected func append(item: T): Unit {
-        if (tSize == items.size) {
-            grow()
-        }
-
-        items[tSize] = Some(item)
-        tSize++
+        items.add(item)
     }
 
     protected func toArray(): Array<T> {
-        Array<T>(tSize) {
-            index => items[index].getOrThrow()
-        }
+        items.toArray()
     }
 
     protected func isEmpty() {
-        tSize == 0
-    }
-
-    private func grow(): Unit {
-        const ALPHA = 3
-        const BETA = 2
-        let newArray = Array<?T>((items.size * ALPHA / BETA) + 1, repeat: None)
-        items.copyTo(newArray, 0, 0, items.size)
-        items = newArray
+        items.isEmpty()
     }
 }
 

@@ -28,6 +28,17 @@ private func expectMissingComma(read: () -> Unit) {
 }
 
 @Test
+func arrayValuesOwnTheirInitializedElements() {
+    let reader = readerFor("[[1,2,3],[],[4]]")
+    let values = reader.readValue<Array<Array<Int64>>>()
+    @Expect(values.size, 3)
+    @Expect(values[0], [1, 2, 3])
+    @Expect(values[1].isEmpty())
+    values[0][0] = 9
+    @Expect(values[2], [4])
+}
+
+@Test
 func testExplicitContainerSeparators() {
     expectMissingComma {
         => let reader = readerFor("[[] []]")

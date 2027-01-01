@@ -196,13 +196,6 @@ class Decoder {
         return ((name, value), pos)
     }
 
-    func setHeaderTableSizeLimit(limit: Int64): Unit {
-        this.headerTableSizeLimit = limit
-        if (limit < headerTable.headerTableSize) {
-            headerTable.headerTableSize = limit
-        }
-    }
-
     func setPendingHeaderTableSizeLimit(limit: Int64): Unit {
         pendingHeaderTableSizeLimit = Some(limit)
     }

@@ -106,7 +106,6 @@ extend DataModel <: ToJson {
                 case _: JsonNull => DataModelNull()
                 case ja: JsonArray => buildDMSeq(ja)
                 case jo: JsonObject => buildDMStruct(jo)
-                case _ => throw JsonException("Internal error: unmatched JsonValue type.")
             }
             list.add(Field(str, dm))
         }

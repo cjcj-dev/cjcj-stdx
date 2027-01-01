@@ -123,7 +123,6 @@ class HeaderTable {
     var maxSize: Int64 = 4096
 
     var size: Int64 = 0
-    var evictedSize: Int64 = 0
     var evictedCnt: Int64 = 0
 
     private static func buildStaticMap(): HashMap<String, StaticNameBucket> {
@@ -337,12 +336,6 @@ class HeaderTable {
         }
     }
 
-    prop totalEvictedSize: Int64 {
-        get() {
-            return evictedSize
-        }
-    }
-
     private func growRing(): Unit {
         let oldMask = ringMask
         let newCap = ring.size << 1
@@ -389,9 +382,7 @@ class HeaderTable {
                 }
             }
 
-            let decSize = fieldSize(evictedField)
-            size -= decSize
-            evictedSize += decSize
+            size -= fieldSize(evictedField)
             evictedCnt = evictedOrder + 1
 
             if (trace) {

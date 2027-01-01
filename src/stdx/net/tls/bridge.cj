@@ -48,16 +48,19 @@ struct Bridge {
         }
     }
 
+    private static func removeMapping(key: UIntNative, socket: TlsSocket): Unit {
+        // The native address may already have been reused by a new socket.
+        mapper.entryView(key) { entry =>
+            if (let Some(current) <- entry.value && current.socket == socket) {
+                entry.value = None
+            }
+        }
+    }
+
     static func remove(bridge: Bridge): Unit {
-        // the condition is strictly required here otherwise we may remove bridge
-        // that is being created right now concurrently
-        // because there is a chance that the native memory pointed by ssl and context
-        // that is already released (via free) could be already reseved to another SSL and CTX
-        // instances for a newly created socket
-        // that's why it's important to use the conditional remove
-        mapper.remove(bridge.ssl.toUIntNative(), {v => v.socket == bridge.socket})
+        removeMapping(bridge.ssl.toUIntNative(), bridge.socket)
         if (bridge.certificateVerifyCallback.isSome()) {
-            mapper.remove(bridge.context.toUIntNative(), {v => v.socket == bridge.socket})
+            removeMapping(bridge.context.toUIntNative(), bridge.socket)
         }
         if (let Some(store) <- bridge.sessionStore) {
             stores.entryView(bridge.context.toUIntNative()) { entry =>

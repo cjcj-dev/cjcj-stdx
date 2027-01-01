@@ -239,7 +239,7 @@ public open class ASTVisitor {
         walk(node.rhs)
     }
 
-    private func visitAtomicType(node: AtomicType) {
+    private func visitAtomicType(_: AtomicType) {
         // kind is AtomicTypeKind, no need to walk
     }
 
@@ -255,7 +255,7 @@ public open class ASTVisitor {
         }
     }
 
-    private func visitBreakExpr(node: BreakExpr) {
+    private func visitBreakExpr(_: BreakExpr) {
         // no child nodes to walk
     }
 
@@ -303,7 +303,7 @@ public open class ASTVisitor {
         walk(node.litConstExpr)
     }
 
-    private func visitContinueExpr(node: ContinueExpr) {
+    private func visitContinueExpr(_: ContinueExpr) {
         // no child nodes to walk
     }
 
@@ -453,15 +453,15 @@ public open class ASTVisitor {
         }
     }
 
-    private func visitImportAlias(node: ImportAlias) {
+    private func visitImportAlias(_: ImportAlias) {
         // aliasName and identifier are String, no need to walk
     }
 
-    private func visitImportAll(node: ImportAll) {
+    private func visitImportAll(_: ImportAll) {
         // prefix is String, no need to walk
     }
 
-    private func visitImportContent(node: ImportContent) {
+    private func visitImportContent(_: ImportContent) {
         // prefix is String, no need to walk
     }
 
@@ -478,7 +478,7 @@ public open class ASTVisitor {
         }
     }
 
-    private func visitImportSingle(node: ImportSingle) {
+    private func visitImportSingle(_: ImportSingle) {
         // identifier is String, no need to walk
     }
 
@@ -526,11 +526,11 @@ public open class ASTVisitor {
         walk(node.expr)
     }
 
-    private func visitLitConstExpr(node: LitConstExpr) {
+    private func visitLitConstExpr(_: LitConstExpr) {
         // kind and rawValue are primitive types, no need to walk
     }
 
-    private func visitLitConstRuneExpr(node: LitConstRuneExpr) {
+    private func visitLitConstRuneExpr(_: LitConstRuneExpr) {
         // isSingleQuote is Bool, no need to walk
     }
 
@@ -600,7 +600,7 @@ public open class ASTVisitor {
         walk(node.field)
     }
 
-    private func visitModifier(node: Modifier) {
+    private func visitModifier(_: Modifier) {
         // kind is ModifierKind, no need to walk
     }
 
@@ -686,7 +686,7 @@ public open class ASTVisitor {
         walk(node.expr)
     }
 
-    private func visitQuoteToken(node: QuoteToken) {
+    private func visitQuoteToken(_: QuoteToken) {
         // content is Tokens, no need to walk
     }
 
@@ -837,11 +837,11 @@ public open class ASTVisitor {
         walk(node.block)
     }
 
-    private func visitVarOrEnumPattern(node: VarOrEnumPattern) {
+    private func visitVarOrEnumPattern(_: VarOrEnumPattern) {
         // identifier is String, no need to walk
     }
 
-    private func visitVarPattern(node: VarPattern) {
+    private func visitVarPattern(_: VarPattern) {
         // name is String, no need to walk
     }
 
@@ -860,7 +860,7 @@ public open class ASTVisitor {
         walk(node.body)
     }
 
-    private func visitWildcardPattern(node: WildcardPattern) {
+    private func visitWildcardPattern(_: WildcardPattern) {
         // no child nodes to walk
     }
 
@@ -883,15 +883,17 @@ public open class ASTVisitor {
         // content is Array<FeatureId>
     }
 
-    private func visitFeatureId(node: FeatureId) {
+    private func visitFeatureId(_: FeatureId) {
         // featureNameIdentifiers is Array<String>, no need to walk
     }
 
     public open func preAction(node: SyntaxTreeNode): PreActionMode {
+        let _ = node
         return PreActionMode.Continue
     }
 
     public open func postAction(node: SyntaxTreeNode): PostActionMode {
+        let _ = node
         return PostActionMode.Continue
     }
 }

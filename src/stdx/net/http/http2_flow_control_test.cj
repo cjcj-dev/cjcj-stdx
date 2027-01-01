@@ -19,9 +19,18 @@ import stdx.log.getGlobalLogger
 
 const HTTP2_TEST_PREFACE = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 
+@Test
+func priorityUsesLastUrgencyAndDefaultsInvalidValues() {
+    @Assert(parsePriority("u=7, i, u = 0"), 0)
+    @Assert(parsePriority("u=7, i"), 7)
+    for (value in ["i", "u=4, u", "u=-1", "u=8", "u=bad", "u=99999999999999999999"]) {
+        @Assert(parsePriority(value), 3)
+    }
+}
+
 /* An HTTP/2 peer driven by the test: feed() is what the client reads, sent is what it wrote. */
 class Http2Peer <: StreamingSocket {
-    private let lock = Monitor()
+    private let lock = WaitQueue()
     private let input = ArrayList<Byte>()
     private let sent = ArrayList<Byte>()
     private var closed = false
@@ -41,9 +50,9 @@ class Http2Peer <: StreamingSocket {
         set(_) {}
     }
     public func read(buf: Array<Byte>): Int64 {
-        synchronized(lock) {
+        synchronized(lock.mutex) {
             while (input.isEmpty() && !closed) {
-                lock.wait()
+                lock.condition.wait()
             }
             let n = min(buf.size, input.size)
             for (i in 0..n) {
@@ -54,32 +63,32 @@ class Http2Peer <: StreamingSocket {
         }
     }
     public func write(buf: Array<Byte>): Unit {
-        synchronized(lock) {
+        synchronized(lock.mutex) {
             sent.add(all: buf)
-            lock.notifyAll()
+            lock.condition.notifyAll()
         }
     }
     public func isClosed(): Bool {
-        synchronized(lock) { closed }
+        synchronized(lock.mutex) { closed }
     }
     public func close(): Unit {
-        synchronized(lock) {
+        synchronized(lock.mutex) {
             closed = true
-            lock.notifyAll()
+            lock.condition.notifyAll()
         }
     }
     public func toString(): String { "Http2Peer" }
 
     func feed(bytes: Array<Byte>): Unit {
-        synchronized(lock) {
+        synchronized(lock.mutex) {
             input.add(all: bytes)
-            lock.notifyAll()
+            lock.condition.notifyAll()
         }
     }
 
     // Visit complete frames only: a socket write can end in the middle of a payload.
     private func frames(kind: Byte, visit: (Int64, Int64) -> Unit): Unit {
-        synchronized(lock) {
+        synchronized(lock.mutex) {
             // only a client starts with the preface
             var at = if (sent.size > 0 && sent[0] == b'P') { HTTP2_TEST_PREFACE.size } else { 0 }
             while (at + 9 <= sent.size) {

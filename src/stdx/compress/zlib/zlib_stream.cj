@@ -245,21 +245,21 @@ public class CompressOutputStream <: OutputStream {
         }
         drainPending()
         writeStarted = true
-        compress(inBuf)
+        compress(inBuf, inBuf.size)
     }
 
     private func drainPending(): Unit {
         if (pendingSize > 0) {
-            let bytes = pending[..pendingSize]
+            let size = pendingSize
             pendingSize = 0
-            compress(bytes)
+            compress(pending, size)
         }
     }
 
-    private func compress(inBuf: Array<Byte>): Unit {
+    private func compress(inBuf: Array<Byte>, size: Int64): Unit {
         var inBufCursor = 0
-        var singleInLen = min(inBuf.size, MAX_BUFFER_LENGTH_IN)
-        while (singleInLen > 0) {
+        while (inBufCursor < size) {
+            let singleInLen = min(size - inBufCursor, MAX_BUFFER_LENGTH_IN)
             deflater.addInputBytes(inBuf, inBufCursor, singleInLen)
             inBufCursor += singleInLen
             while (!deflater.needsInput()) {
@@ -269,7 +269,6 @@ public class CompressOutputStream <: OutputStream {
                 var singleOutLen = min(outBuf.size - outBufCursor, MAX_BUFFER_LENGTH_OUT)
                 outBufCursor += deflater.deflate(outBuf, outBufCursor, singleOutLen, NoFlush)
             }
-            singleInLen = min(inBuf.size - inBufCursor, MAX_BUFFER_LENGTH_IN)
         }
     }
 

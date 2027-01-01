@@ -8,7 +8,6 @@
 
 package stdx.crypto.keys
 
-import stdx.crypto.digest.*
 import stdx.crypto.common.*
 
 const RSA_id: Int32 = 6

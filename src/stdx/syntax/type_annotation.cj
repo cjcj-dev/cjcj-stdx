@@ -9,7 +9,7 @@
 package stdx.syntax
 
 import std.collection.ArrayList
-import std.convert
+import std.convert.Parsable
 
 private func createTokenRanges(positions: Array<CodePosition>, kind: SyntaxNodeKind): Array<CodePositionRange> {
     let ranges: ArrayList<CodePositionRange> = ArrayList<CodePositionRange>()
@@ -503,7 +503,7 @@ public class AtomicType <: TypeAnnotation {
     public init(kind: AtomicTypeKind, comments!: Array<Comment> = []) {
         super(SyntaxNodeImplCreator.createAtomicTypeImpl(kind, comments: comments))
         let startPos = DEFAULT_START_POS
-        let redNode = translateRoot<AtomicType>(nodeImpl, startPos)
+        let _ = translateRoot<AtomicType>(nodeImpl, startPos)
         this.kind_ = kind
         this.startPos = startPos
     }

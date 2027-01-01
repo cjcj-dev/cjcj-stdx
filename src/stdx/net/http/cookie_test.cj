@@ -38,8 +38,8 @@ class CookieJarTest {
             let t = t0 + Duration.second * i
             let entry = CookieEntry("k${i}", "v1", end, dom, "/", t, t, true, true, false, false)
             jar.cookieEntries
-                .getIfAbsent(dom, HashMap<String, HashMap<String, CookieEntry>>())
-                .getIfAbsent("/", HashMap<String, CookieEntry>())
+                .computeIfAbsent(dom) { _ => HashMap<String, HashMap<String, CookieEntry>>() }
+                .computeIfAbsent("/") { _ => HashMap<String, CookieEntry>() }
                 .add("k${i}", entry)
             jar.cookieCount++
         }
@@ -63,8 +63,8 @@ class CookieJarTest {
             let t = t0 + Duration.second * i
             let entry = CookieEntry("k${i}", "v1", end, dom, "/", t, t, true, true, false, false)
             jar.cookieEntries
-                .getIfAbsent(dom, HashMap<String, HashMap<String, CookieEntry>>())
-                .getIfAbsent("/", HashMap<String, CookieEntry>())
+                .computeIfAbsent(dom) { _ => HashMap<String, HashMap<String, CookieEntry>>() }
+                .computeIfAbsent("/") { _ => HashMap<String, CookieEntry>() }
                 .add("k${i}", entry)
             jar.cookieCount++
         }

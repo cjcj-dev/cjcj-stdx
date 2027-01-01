@@ -12,7 +12,6 @@
 
 package stdx.encoding.url
 
-import std.collection.*
 import std.convert.Parsable
 
 /**

@@ -552,7 +552,7 @@ public class QuoteToken <: SyntaxTreeNode {
     public init(content: Tokens, comments!: Array<Comment> = []) {
         super(SyntaxNodeImplCreator.createQuoteTokenImpl(content, comments: comments))
         let startPos = DEFAULT_START_POS
-        let redNode = translateRoot<QuoteToken>(nodeImpl, startPos)
+        let _ = translateRoot<QuoteToken>(nodeImpl, startPos)
         this.startPos = startPos
     }
 

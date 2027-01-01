@@ -340,7 +340,15 @@ internal func readAnnoInfo(directory: Path, curPkgName: String): (HashMap<String
                 if (!isInsertAnno(anno) && !isReplaceBodyAnno(anno)) {
                     throw IllegalArgumentException("unknown annotation '${anno}'")
                 }
-                if (count < 0 || (isReplaceBodyAnno(anno) && count == 0)) {
+                if (className.isEmpty() && recursive) {
+                    throw IllegalArgumentException("recursive weaving requires a target class")
+                }
+                let hasReceiver = member && !isStatic
+                if (hasReceiver && (className.isEmpty() || targetStatic || source != target)) {
+                    throw IllegalArgumentException("incompatible aspect receiver")
+                }
+                let minCount = (if (hasReceiver) { 1 } else { 0 }) + (if (isReplaceBodyAnno(anno)) { 1 } else { 0 })
+                if (count < minCount) {
                     throw IllegalArgumentException("invalid parameter count ${count}")
                 }
                 if (let Some(previous) <- initializers.get(pkgName) && previous != initName) {

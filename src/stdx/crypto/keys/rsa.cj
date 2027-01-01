@@ -208,12 +208,7 @@ public class RSAPublicKey <: PublicKey {
     }
 
     public static func decodeFromPem(text: String): RSAPublicKey {
-        try {
-            var pubKey = GeneralPublicKey.decodeFromPem(text)
-            RSAPublicKey(pubKey.encodeToDer())
-        } catch (e: CryptoException | CryptoException) {
-            throw CryptoException(e.message)
-        }
+        RSAPublicKey(GeneralPublicKey.decodeFromPem(text).encodeToDer())
     }
 
     public func verify(hash: Digest, digest: Array<Byte>, sig: Array<Byte>, padType!: PadOption): Bool {

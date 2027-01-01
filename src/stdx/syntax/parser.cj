@@ -71,7 +71,6 @@ class Parser {
         var parseFailed = false
         var pkg: ?Package = None
         let fileInfos = try {
-            let path: Path = Path(dirPath)
             var fileInfos = Directory.readFrom(dirPath)
             let comparator = {l: FileInfo, r: FileInfo => l.name.compare(r.name)}
             sort(fileInfos, by: comparator)

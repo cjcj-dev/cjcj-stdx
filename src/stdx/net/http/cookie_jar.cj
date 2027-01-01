@@ -338,8 +338,8 @@ class CookieJarImpl <: CookieJar {
         }
 
         let nameCookieMap = cookieEntries
-            .getIfAbsent(domain, HashMap<String, HashMap<String, CookieEntry>>())
-            .getIfAbsent(cookieEntry.path, HashMap<String, CookieEntry>())
+            .computeIfAbsent(domain) { _ => HashMap<String, HashMap<String, CookieEntry>>() }
+            .computeIfAbsent(cookieEntry.path) { _ => HashMap<String, CookieEntry>() }
         // old entry
         if (let Some(old) <- nameCookieMap.get(cookieEntry.name)) {
             cookieEntry.creationTime = old.creationTime

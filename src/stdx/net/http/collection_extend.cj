@@ -22,13 +22,17 @@ extend<K, V> HashMap<K, V> {
                 return val
         }
     }
+}
 
-    func getIfAbsent(key: K, value: V): V {
-        var view = this.entryView(key)
-        if (view.value.isNone()) {
-            view.value = value
+// Each wait queue shares one lock and its associated condition across all producers and consumers.
+struct WaitQueue {
+    let mutex = Mutex()
+    let condition: Condition
+
+    init() {
+        synchronized(mutex) {
+            condition = mutex.condition()
         }
-        view.value.getOrThrow()
     }
 }
 

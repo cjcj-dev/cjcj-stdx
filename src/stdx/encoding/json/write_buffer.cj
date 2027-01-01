@@ -527,8 +527,6 @@ exclave func jsonWriteWithoutFormat(json: JsonValue @local?, buff: WriteBuffer @
         case ji: JsonInt => buff.append(ji.getValue())
         case jf: JsonFloat => buff.append(jf.getValue())
         case _: JsonNull => buff.append(b'n').append(b'u').append(b'l').append(b'l')
-        // Unreachable once all JsonValue subclasses are covered; kept for exhaustiveness.
-        case _ => throw JsonException("Unsupported JsonValue type.")
     }
 }
 
@@ -632,8 +630,6 @@ func asumecapacity(json: JsonValue @local?, depth: Int64): Int64 {
         case _: JsonInt => 22
         case _: JsonFloat => 32
         case _: JsonNull => 4
-        // Unreachable once all JsonValue subclasses are covered; kept for exhaustiveness.
-        case _ => throw JsonException("Unsupported JsonValue type.")
     }
 }
 
@@ -783,7 +779,6 @@ func asumecapacity(json: JsonValue, depth: Int64): Int64 {
         case _: JsonInt => return 22  // max len is 22
         case _: JsonFloat => return 32  // includes formatter scratch space
         case _: JsonNull => return 4  // "null"
-        case _ => return 0
     }
 }
 

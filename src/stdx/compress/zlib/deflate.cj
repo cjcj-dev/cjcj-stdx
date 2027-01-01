@@ -76,14 +76,9 @@ class Deflate {
      * Add input buffer
      *
      * @param inBuf Set inBuf as new input buffer.
+     * @param offset Index of the first input byte.
      * @param availIn Number of bytes of available data in the input buffer.
      */
-    func addInputBytes(inBuf: Array<UInt8>, availIn: Int64): Unit {
-        this.inBuf = inBuf
-        this.inBufOffset = 0
-        this.availIn = availIn
-    }
-
     func addInputBytes(inBuf: Array<UInt8>, offset: Int64, availIn: Int64): Unit {
         this.inBuf = inBuf
         this.inBufOffset = offset
@@ -94,15 +89,13 @@ class Deflate {
      * Compressing data.
      *
      * @param outBuf Output buffer for storing compressed data.
+     * @param outOffset Index of the first writable byte.
+     * @param outLen Number of writable bytes.
      * @param flush The operation of flushing stored data to a specified area.
      * @return Int64 Returns the size of compressed data in the output stream buffer.
      *
      * @throws ZlibException if failed to encode stream.
      */
-    func deflate(outBuf: Array<UInt8>, flush: FlushType): Int64 {
-        return deflate(outBuf, 0, outBuf.size, flush)
-    }
-
     func deflate(outBuf: Array<UInt8>, outOffset: Int64, outLen: Int64, flush: FlushType): Int64 {
         if (zlibStreamCPtr.isNull()) {
             throw ZlibException("Zlib stream is closed.")

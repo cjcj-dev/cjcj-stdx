@@ -10,6 +10,44 @@ import { fileURLToPath } from 'node:url';
 const sdk = process.env.CANGJIE_HOME;
 const source = fileURLToPath(new URL('../../build.cj', import.meta.url));
 
+test('local zlib is read-only and only library sources are compiled', {
+  skip: process.platform !== 'linux' || !sdk,
+}, t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'stdx-zlib-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const hook = path.join(cwd, 'hook');
+  execFileSync(path.join(sdk, 'bin/cjc'), [source, '-o', hook], { cwd });
+  const local = path.join(cwd, 'local zlib');
+  const git = path.join(cwd, 'git');
+  fs.writeFileSync(git, '#!/bin/sh\ntouch git-called\nexit 1\n', { mode: 0o755 });
+  fs.mkdirSync(path.join(cwd, 'src'));
+  const env = { ...process.env, PATH: `${cwd}:${process.env.PATH}`, STDX_ZLIB_SOURCE_DIR: local,
+    STDX_NATIVE_ONLY: '1', STDX_TARGET: 'wasm32-wasi' };
+  const run = () => spawnSync(hook, ['pre-build'], { cwd, env, encoding: 'utf8' });
+  assert.match(run().stderr, /missing required zlib file: .*zlib\.h/);
+  assert.ok(!fs.existsSync(local));
+  fs.mkdirSync(local);
+  for (const name of ['zlib.h', 'zconf.h', 'unrelated.c']) fs.writeFileSync(path.join(local, name), '');
+  assert.match(run().stderr, /missing required zlib file: .*adler32\.c/);
+  assert.ok(!fs.existsSync(path.join(cwd, 'git-called')));
+  assert.deepEqual(fs.readdirSync(local).sort(), ['unrelated.c', 'zconf.h', 'zlib.h']);
+
+  const sources = ['adler32', 'compress', 'crc32', 'deflate', 'gzclose', 'gzlib', 'gzread', 'gzwrite',
+    'infback', 'inffast', 'inflate', 'inftrees', 'trees', 'uncompr', 'zutil'].map(name => `${name}.c`);
+  for (const name of sources) fs.writeFileSync(path.join(local, name), '');
+  const recorder = path.join(cwd, 'cc');
+  fs.writeFileSync(recorder, `#!/bin/sh
+if [ "$1" = --version ]; then echo clang; exit; fi
+for arg do
+  case "$arg" in "$STDX_ZLIB_SOURCE_DIR"/*.c) basename "$arg" >> compiled ;; esac
+done
+`, { mode: 0o755 });
+  Object.assign(env, { STDX_CC: recorder, STDX_AR: recorder });
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(fs.readFileSync(path.join(cwd, 'compiled'), 'utf8').trim().split('\n').sort(), sources);
+});
+
 test('cross staging selects target archives and scopes the fuzz exception', {
   skip: process.platform !== 'linux' || !sdk,
 }, t => {

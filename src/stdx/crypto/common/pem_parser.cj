@@ -8,7 +8,6 @@
 
 package stdx.crypto.common
 
-import std.io.ByteBuffer
 import stdx.encoding.base64.fromBase64String
 
 const PEM_BEGIN_PREFIX = "-----BEGIN "
@@ -97,7 +96,7 @@ func parsePreeb(start: Int64, content: Array<Byte>): ?(String, Int64) {
 }
 
 func searchEnd(start: Int64, content: Array<Byte>, label: String): (Int64, Int64) {
-    let it = concat3(CLOSE_ARRAY, label.toArray(), END_ARRAY)
+    let it = concat3(CLOSE_ARRAY, unsafe { label.rawData() }, END_ARRAY)
     let index = indexOf(content, start, it) ?? throw CryptoException( // cjlint-ignore !G.EXP.03
         "Failed to parse PEM: failed to find PEM entry end marker '${String.fromUtf8(it)}'.")
     return (index, index + it.size)
@@ -237,15 +236,16 @@ func trimInnerSpaces(content: Array<Byte>): Array<Byte> {
 }
 
 func trimInnerSpacesImpl(content: Array<Byte>, startIndex!: Int64): Array<Byte> {
-    let builder = ByteBuffer(content.size)
-    builder.write(content[..startIndex])
-
+    let bytes = Array<Byte>(content.size - 1, repeat: 0)
+    content.copyTo(bytes, 0, 0, startIndex)
+    var size = startIndex
     for (index in startIndex + 1..content.size) {
         let v = content[index]
         if (!isSpace(v)) {
-            builder.write(v)
+            bytes[size] = v
+            size++
         }
     }
 
-    return builder.bytes()
+    return bytes[..size]
 }

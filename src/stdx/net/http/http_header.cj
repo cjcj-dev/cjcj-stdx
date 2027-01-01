@@ -296,10 +296,11 @@ public class HttpHeaders <: Iterable<(String, Collection<String>)> {
             present |= 1 << id
             headerMask |= 1u64 << UInt64(id)
         } else {
+            let custom = overflow ?? HashMap<Str, HeaderValue>()
+            custom.add(name, value)
             if (overflow.isNone()) {
-                overflow = HashMap<Str, HeaderValue>()
+                overflow = custom
             }
-            overflow.getOrThrow().add(name, value)
             let (_, bits) = identifyHeaderSlice(name.raw, 0, name.size)
             headerMask |= bits
         }
@@ -360,8 +361,8 @@ public class HttpHeaders <: Iterable<(String, Collection<String>)> {
     // Only for generated fields with a known slot and an already valid value.
     func addKnown(id: Int64, value: String): Unit {
         expand()
-        if ((present & (1 << id)) != 0) {
-            expandedSlot(id).getOrThrow().add(value)
+        if ((present & (1 << id)) != 0 && let Some(current) <- expandedSlot(id)) {
+            current.add(value)
         } else {
             storeKnown(id, value)
         }
@@ -376,10 +377,6 @@ public class HttpHeaders <: Iterable<(String, Collection<String>)> {
         store(id, HeaderValue(value))
         present |= 1 << id
         headerMask |= 1u64 << UInt64(id)
-    }
-
-    func set(name: Str, value: String): Unit {
-        put(name, name.headerId(), HeaderValue(value))
     }
 
     /**

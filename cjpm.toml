@@ -19,7 +19,6 @@
   # The pre-build hook selects the packages available on the current target.
   src-dir = "build/packages"
   output-type = "static"
-  compile-option = "-Woff=all"
   exclude = ["third_party/zlib"]
 
 [package.package-configuration."stdx.compress.zlib"]
@@ -33,6 +32,10 @@
 
 [package.package-configuration."stdx.encoding.json.stream"]
   compile-option = "-lstdx.encoding.json.streamFFI"
+
+# Compatibility entry points are called by previously compiled clients.
+[package.package-configuration."stdx.logger"]
+  compile-option = "-Woff=unused"
 
 # cjpm validates package-configuration against the selected source tree. Keep
 # native-only libraries in build.cj's link directives and target dependencies.

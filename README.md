@@ -32,7 +32,7 @@ cjpm build
 | Variable | Purpose |
 | --- | --- |
 | `OPENSSL_INCLUDE_DIR`, `OPENSSL_ROOT_DIR` | OpenSSL 3 headers. Without them, pkg-config and the standard paths are searched |
-| `STDX_ZLIB_SOURCE_DIR` | zlib source tree. Without it, `third_party/zlib` is used, or the pinned revision is fetched with git |
+| `STDX_ZLIB_SOURCE_DIR` | Read-only zlib source tree. Only when unset and `third_party/zlib` is absent does the build fetch the pinned revision there. |
 | `STDX_CC`, `STDX_CXX`, `STDX_AR` | Native toolchain. Without them, `CC`, `CXX` and `AR` are used, then clang |
 | `STDX_SYSROOT` | Sysroot for cross builds |
 | `STDX_TARGET`, `STDX_TARGET_DIR` | Target triple and output directory, if they can't be read from the cjpm command line (always on Windows) |

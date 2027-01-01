@@ -6,6 +6,23 @@ import std.unittest.*
 import std.unittest.testmacro.*
 
 @Test
+func rejectInconsistentAspectReceiver(): Unit {
+    let root = Directory.createTemp(getVariable("TMPDIR") ?? "/tmp")
+    try {
+        let file = root.join("aspects@target.annoinfo")
+        let first = "aspects\ninit\nInsertAtEntry\naspects\nlog\n0\nfalse\nfalse\ntarget\n\nwork\n() -> Unit\nfalse\nfalse\n"
+        for (bad in [first.removeSuffix("false\n") + "true\n", first.replace("\n0\nfalse\n", "\n1\ntrue\n"),
+            first.removeSuffix("false\n")]) {
+            File.writeTo(file, (first + bad).toArray())
+            let failure = @ExpectThrows[IllegalArgumentException](readAnnoInfo(root, "target"))
+            @Expect(failure?.message.contains("aspects@target.annoinfo, record 2") ?? false)
+        }
+    } finally {
+        remove(root, recursive: true)
+    }
+}
+
+@Test
 func testAnnotationFileValidation(): Unit {
     let root = Directory.createTemp(getVariable("TMPDIR") ?? "/tmp")
     try {

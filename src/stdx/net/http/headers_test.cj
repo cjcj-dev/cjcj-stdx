@@ -8,6 +8,7 @@
 
 package stdx.net.http
 
+import std.net.*
 import std.unittest.*
 import std.unittest.testmacro.*
 import stdx.log.*
@@ -96,6 +97,41 @@ private class CapturingLogger <: Logger {
     public func log(record: LogRecord): Unit {
         last = record
         calls++
+    }
+}
+
+private class FailingListener <: ServerSocket {
+    var attempts = 0
+    public prop localAddress: SocketAddress { get() { IPSocketAddress("127.0.0.1", 0) } }
+    public func bind(): Unit {}
+    public func accept(timeout!: ?Duration): StreamingSocket {
+        let _ = timeout
+        throw IllegalStateException("unexpected accept")
+    }
+    public func toString(): String { "FailingListener" }
+    public func isClosed(): Bool { false }
+    public func close(): Unit {
+        attempts++
+        throw SocketException("listener failure")
+    }
+}
+
+@Test
+func listenerFailureIsReportedDuringShutdown() {
+    for (graceful in [false, true]) {
+        let listener = FailingListener()
+        let logger = CapturingLogger()
+        let server = ServerBuilder().listener(listener).logger(logger).build()
+        let before = listenerCloseFailures.load()
+        server.onShutdown { => throw IllegalStateException("shutdown callback") }
+        let failure = @ExpectThrows[IllegalStateException](if (graceful) { server.closeGracefully() } else { server.close() })
+        @Expect(failure?.message, Some("shutdown callback"))
+        @Expect(logger.last?.level, Some(LogLevel.WARN))
+        @Expect(logger.last?.message.contains("listener failure") ?? false)
+        server.close()
+        @Expect(listener.attempts, 1)
+        @Expect(listenerCloseFailures.load(), before + 1)
+        @Expect(!(logger.last?.message.contains("already closed") ?? false))
     }
 }
 

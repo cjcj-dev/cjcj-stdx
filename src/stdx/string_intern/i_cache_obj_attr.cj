@@ -29,20 +29,7 @@ interface ICacheObjAttr {
 }
 
 enum QueueType {
-WINDOW | PROBATION | PROTECTED
-
-    public operator func ==(that: QueueType): Bool {
-        match ((this, that)) {
-            case (WINDOW, WINDOW) => true
-            case (PROBATION, PROBATION) => true
-            case (PROTECTED, PROTECTED) => true
-            case _ => false
-        }
-    }
-
-    public operator func !=(that: QueueType): Bool {
-        !(this == that)
-    }
+    WINDOW | PROBATION | PROTECTED
 }
 
 class DefaultCacheObjAttr <: ICacheObjAttr {

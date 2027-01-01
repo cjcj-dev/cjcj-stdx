@@ -12,8 +12,6 @@ import std.sync.*
 import std.collection.*
 import std.net.*
 import std.io.*
-import std.sync.*
-import std.convert.Parsable
 import stdx.log.*
 import stdx.net.tls.common.*
 import stdx.encoding.url.URL
@@ -77,30 +75,29 @@ class HttpClient1 <: HttpClient {
         if (client.logger.enabled(LogLevel.DEBUG)) {
             httpLogDebug(client.logger,
                 "[HttpClient1#request] request target host:${targetAddrPort.addr} port:${targetAddrPort.port}")
-            if (isToProxy) {
+            if (let Some(proxy) <- proxyAddrPort) {
                 httpLogDebug(client.logger,
-                    "[HttpClient1#request] request proxy host:${proxyAddrPort.getOrThrow().addr} port:${proxyAddrPort.getOrThrow().port}")
+                    "[HttpClient1#request] request proxy host:${proxy.addr} port:${proxy.port}")
             }
         }
 
         let httpEngine: HttpEngine1
-        let connnectKey: ConnectMapKey = match ((isToProxy, isToHttpsProxy)) {
-            case (false, _) => ConnectMapKey(targetAddrPort, None<AddrPort>, "")
-            case (true, false) => ConnectMapKey(proxyAddrPort.getOrThrow(), None<AddrPort>, "")
-            case (true, true) => ConnectMapKey(targetAddrPort, proxyAddrPort, resolveProxyAuth(request, httpsProxy))
+        let peer = proxyAddrPort ?? targetAddrPort
+        let connectKey = if (isToHttpsProxy) {
+            ConnectMapKey(targetAddrPort, proxyAddrPort, resolveProxyAuth(request, httpsProxy))
+        } else {
+            ConnectMapKey(peer, None<AddrPort>, "")
         }
         synchronized(mapMtx) {
             if (isClosed) {
                 throw HttpException("Client is already closed.")
             }
-            httpEngine = match (isToProxy) {
-                case false => h1EngineMap.getIfAbsent(connnectKey, HttpEngine1(targetAddrPort, client, this, ""))
-                case true => h1EngineMap.getIfAbsent(connnectKey,
-                    HttpEngine1(proxyAddrPort.getOrThrow(), client, this, connnectKey.proxyAuth))
+            httpEngine = h1EngineMap.computeIfAbsent(connectKey) { key =>
+                HttpEngine1(peer, client, this, key.proxyAuth)
             }
         }
 
-        if (request.headers.get("host").isEmpty()) {
+        if (request.headers.getFirst("host").isNone()) {
             request.headers.set("host", targetAddrPort.toString())
         }
 
@@ -125,8 +122,8 @@ class HttpClient1 <: HttpClient {
         } else {
             httpProxy.isEmpty() && !httpsProxy.isEmpty()
         }
-        if (crossProxyIgnored && client.logger.enabled(LogLevel.WARN)
-            && crossSchemeProxyWarned.compareAndSwap(false, true)) {
+        if (crossProxyIgnored && client.logger.enabled(LogLevel.WARN) &&
+            crossSchemeProxyWarned.compareAndSwap(false, true)) {
             let (crossScheme, crossProxy) = if (targetScheme == "https") {
                 ("http", httpProxy)
             } else {
@@ -335,7 +332,7 @@ class HttpEngine1 {
     var idleCount = AtomicInt64(0)
     // monitor used to wake up requests waiting for a free connection slot,
     // notified whenever a connection is returned to the pool or closed
-    let connAvailMonitor = Monitor()
+    let connAvailMonitor = WaitQueue()
     var isClosed = AtomicBool(false)
 
     HttpEngine1(
@@ -466,7 +463,7 @@ class HttpEngine1 {
             }
             // reserve a slot atomically and create the connection outside
             // any lock so other waiters can proceed
-            if (waitForSlot(index)) {
+            if (waitForSlot()) {
                 return (createReservedConn(request, index, isToProxy, isToHttpsProxy: isToHttpsProxy), false)
             }
         }
@@ -485,7 +482,7 @@ class HttpEngine1 {
      * while idle connections are pooled per protocol and never block each
      * other.
      */
-    private func waitForSlot(index: Int64): Bool {
+    private func waitForSlot(): Bool {
         if (isClosed.load()) {
             throw HttpException("Client is already closed.")
         }
@@ -494,9 +491,9 @@ class HttpEngine1 {
         }
         // all active slots are in use: sleep until an active connection is
         // returned to the pool or closed, then let the caller retry
-        synchronized(connAvailMonitor) {
+        synchronized(connAvailMonitor.mutex) {
             if (connNum.load() >= poolSize) {
-                connAvailMonitor.wait(timeout: Duration.millisecond * 100)
+                connAvailMonitor.condition.wait(timeout: Duration.millisecond * 100)
             }
         }
         return false
@@ -518,8 +515,8 @@ class HttpEngine1 {
 
     // wake up requests waiting for a free connection slot
     private func notifyConnAvail(): Unit {
-        synchronized(connAvailMonitor) {
-            connAvailMonitor.notifyAll()
+        synchronized(connAvailMonitor.mutex) {
+            connAvailMonitor.condition.notifyAll()
         }
     }
 
@@ -561,7 +558,7 @@ class HttpEngine1 {
         // other waiters for a slot is never rejected with
         // "Too many connections to the same server."
         while (true) {
-            if (waitForSlot(index)) {
+            if (waitForSlot()) {
                 return createReservedConn(request, index, isToProxy, isToHttpsProxy: isToHttpsProxy)
             }
         }
@@ -862,7 +859,7 @@ class ConnNode <: BodyProviderConn {
     var next: ?ConnNode = None
 
     let shouldClose = AtomicBool(false)
-    let continueMonitor = Monitor()
+    let continueMonitor = WaitQueue()
     var isClosed = AtomicBool(false)
 
     // Lifecycle state resolving the timer cancel-vs-reuse race.
@@ -982,25 +979,23 @@ class ConnNode <: BodyProviderConn {
         // send request body
         let fut = spawn {sendRequestBodyTimeout(request, expectContinuation, shouldSendBody)}
 
-        var responseOp: ?HttpResponse = None
+        let response: HttpResponse
         try {
             // read response
 
             // method is used to decide whether there is a response body
             // the 1xx response will be discarded
             setReadTimer(request.readTimeout ?? readTimeout)
-            var response = readResponse(request)
-            responseOp = response
+            let initial = readResponse(request)
             if (logger.enabled(LogLevel.DEBUG)) {
-                httpLogDebug(logger, "[ConnNode#sendRequestTimeout] Client1.1 read response ${response}")
+                httpLogDebug(logger, "[ConnNode#sendRequestTimeout] Client1.1 read response ${initial}")
             }
             // process 1xx response
-            response = process1xxResponse(response, request, expectContinuation, shouldSendBody)
-            responseOp = response
+            response = process1xxResponse(initial, request, expectContinuation, shouldSendBody)
             shouldSendBody.swap(false)
             if (expectContinuation.load()) {
-                synchronized(continueMonitor) {
-                    continueMonitor.notifyAll()
+                synchronized(continueMonitor.mutex) {
+                    continueMonitor.condition.notifyAll()
                 }
             }
 
@@ -1025,7 +1020,6 @@ class ConnNode <: BodyProviderConn {
         // the connNode will be returned or closed
         // until the caller has finished consuming the body.
         // h1Engine.returnConn() does this
-        let response = responseOp ?? throw HttpException("Internal error, response is None.")
         response.connNode = this
         if (response.body is HttpEmptyBody) {
             if (response.status == HttpStatusCode.STATUS_SWITCHING_PROTOCOLS && !isUpgraded) {
@@ -1079,9 +1073,9 @@ class ConnNode <: BodyProviderConn {
     ): Unit {
         // wait until 100 continue or final response
         if (expectContinuation.load()) {
-            synchronized(continueMonitor) {
+            synchronized(continueMonitor.mutex) {
                 if (expectContinuation.load() && shouldSendBody.load()) {
-                    continueMonitor.wait(timeout: Duration.second)
+                    continueMonitor.condition.wait(timeout: Duration.second)
                 }
             }
         }
@@ -1133,8 +1127,8 @@ class ConnNode <: BodyProviderConn {
             // to send body
             if (expectContinuation.load() && response.status == 100) {
                 expectContinuation.swap(false)
-                synchronized(continueMonitor) {
-                    continueMonitor.notifyAll()
+                synchronized(continueMonitor.mutex) {
+                    continueMonitor.condition.notifyAll()
                 }
             }
             // a 1xx response is terminated by the end of the header section

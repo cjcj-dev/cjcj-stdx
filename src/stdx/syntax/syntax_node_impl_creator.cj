@@ -8,7 +8,7 @@
 
 package stdx.syntax
 
-import std.collection.{ArrayList, ArrayStack, HashSet, HashMap}
+import std.collection.{ArrayList, HashSet}
 
 // Expr/Decl on each line is indented with four spaces after format
 let FORMAT_INDENTATION = 4
@@ -1030,27 +1030,25 @@ class SyntaxNodeImplCreator {
     static func createLitConstStrExprImpl(kind: LitConstKind, rawValue: String, delimiterNum: Int64,
         isSingleQuote: Bool, strKind: LitConstStrKind, strPartExprs: Array<StrLiteralPart>,
         comments!: Array<Comment> = []) {
-        let builder = SyntaxNodeBuilder()
-        let ret = ArrayList<SyntaxNodeImpl>()
-        addCommentToNode(ret, comments)
-
-        let litToken = builder.buildValuedTerminal(SyntaxNodeKind.StringLiteralToken, rawValue)
-
         match (kind) {
             case LitConstKind.StringLiteral => SyntaxNodeKind.LineStringLiteral
             case _ => throw IllegalArgumentException("Invalid value of 'kind' for 'LitConstStrExpr' init.")
         }
 
         match (strKind) {
-            case LitConstStrKind.StringLiteral => return createStringLiteralImpl(kind, rawValue, delimiterNum,
-                isSingleQuote, strKind, strPartExprs, comments: comments)
-            case LitConstStrKind.MultiLineString => return createMultiLineStringImpl(kind, rawValue, delimiterNum,
-                isSingleQuote, strKind, strPartExprs, comments: comments)
+            case LitConstStrKind.StringLiteral => return createStringLiteralImpl(rawValue, isSingleQuote,
+                strPartExprs, comments: comments)
+            case LitConstStrKind.MultiLineString => return createMultiLineStringImpl(rawValue, isSingleQuote,
+                strPartExprs, comments: comments)
             case LitConstStrKind.MultiLineRawString =>
                 if (delimiterNum == 0) {
                     throw IllegalArgumentException(
                         "The input 'delimiterNum' cannot be zero for LitConstStrExpr.MultiLineRawString init.")
                 }
+                let builder = SyntaxNodeBuilder()
+                let ret = ArrayList<SyntaxNodeImpl>()
+                addCommentToNode(ret, comments)
+                let litToken = builder.buildValuedTerminal(SyntaxNodeKind.StringLiteralToken, rawValue)
                 let quoteToken = builder.buildQuote(isSingleQuote)
                 let hashToken = builder.buildHash(delimiterNum)
                 ret.add(all: [hashToken, quoteToken, litToken, quoteToken, hashToken])
@@ -1058,12 +1056,10 @@ class SyntaxNodeImplCreator {
 
             case _ => throw UnsupportedException("Invalid value of 'strKind' for 'LitConstStrExpr' init.")
         }
-
-        builder.buildNonTerminal(SyntaxNodeKind.LineStringLiteral, ret.toArray())
     }
 
-    static func createStringLiteralImpl(kind: LitConstKind, rawValue: String, delimiterNum: Int64, isSingleQuote: Bool,
-        strKind: LitConstStrKind, strPartExprs: Array<StrLiteralPart>, comments!: Array<Comment> = []) {
+    static func createStringLiteralImpl(rawValue: String, isSingleQuote: Bool,
+        strPartExprs: Array<StrLiteralPart>, comments!: Array<Comment> = []) {
         let builder = SyntaxNodeBuilder()
         let ret = ArrayList<SyntaxNodeImpl>()
         addCommentToNode(ret, comments)
@@ -1086,8 +1082,7 @@ class SyntaxNodeImplCreator {
         builder.buildNonTerminal(SyntaxNodeKind.LineStringLiteral, ret.toArray())
     }
 
-    static func createMultiLineStringImpl(kind: LitConstKind, rawValue: String, delimiterNum: Int64,
-        isSingleQuote: Bool, strKind: LitConstStrKind, strPartExprs: Array<StrLiteralPart>,
+    static func createMultiLineStringImpl(rawValue: String, isSingleQuote: Bool, strPartExprs: Array<StrLiteralPart>,
         comments!: Array<Comment> = []) {
         let builder = SyntaxNodeBuilder()
         let ret = ArrayList<SyntaxNodeImpl>()
@@ -2706,6 +2701,7 @@ class SyntaxNodeImplCreator {
 
     static func createSourceFileImpl(importLists: Array<ImportList>, pkgHeader: Option<PackageHeader>,
         topLevelDecls: Array<Decl>, ftrDirective!: Option<FeaturesDirective> = None, comments!: Array<Comment> = []) {
+        let _ = comments
         let builder = SyntaxNodeBuilder()
         let parts = ArrayList<SyntaxNodeImpl>()
         if (let Some(f) <- ftrDirective) {

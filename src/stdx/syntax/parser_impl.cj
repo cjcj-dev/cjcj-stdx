@@ -295,7 +295,6 @@ private class NodeLoader {
             resPtr = CJ_ParseTokens(tokensPtr, tokensCounterPtr, refreshPos)
             if (resPtr.isNull()) {
                 throw IllegalArgumentException("Failed to parse tokens.")
-                return None
             }
             let res = resPtr.read()
             nodePtr = res.node
@@ -973,7 +972,6 @@ private class FlatbufferNodeTranslator {
 
     private func transOptionType(ty: SyntaxFormat_OptionType): ?SyntaxNodeImpl {
         let questVec = ty.GetQuestVector()
-        let questNum = questVec.size
         let ret = ArrayList<SyntaxNodeImpl>()
         addLeadCommentNodesToRet(ret)
         addWhitespace(questVec[0])
@@ -1357,7 +1355,7 @@ private class FlatbufferNodeTranslator {
         innerComments = innerCmts
 
         if (let Some(nb) <- annotation.GetBase()) {
-            let atKind = if (annotation.GetIsCompileTimeVisible()) {
+            if (annotation.GetIsCompileTimeVisible()) {
                 transBasicTerminal(nb.GetBegin(), SyntaxNodeKind.AtExclToken)
             } else {
                 transBasicTerminal(nb.GetBegin(), SyntaxNodeKind.AtToken)
@@ -3111,7 +3109,7 @@ private class FlatbufferNodeTranslator {
             case SyntaxFormat_AnyExpr.AnyExpr_OPTIONAL_EXPR => transOptionalExpr(SyntaxFormat_OptionalExpr(table.bytes, off),
                 preChildren)
             case SyntaxFormat_AnyExpr.AnyExpr_OPTIONAL_CHAIN_EXPR => transOptionalChainExpr(
-                SyntaxFormat_OptionalChainExpr(table.bytes, off), preChildren)
+                SyntaxFormat_OptionalChainExpr(table.bytes, off))
             case SyntaxFormat_AnyExpr.AnyExpr_ASSIGN_EXPR => transAssignExpr(SyntaxFormat_AssignExpr(table.bytes, off),
                 preChildren)
             case SyntaxFormat_AnyExpr.AnyExpr_RETURN_EXPR => transReturnExpr(SyntaxFormat_ReturnExpr(table.bytes, off),
@@ -4067,8 +4065,7 @@ private class FlatbufferNodeTranslator {
         builder.buildNonTerminal(SyntaxNodeKind.OptionalExpr, ret.toArray(), preChildren: preChildren)
     }
 
-    private func transOptionalChainExpr(optionalChainExpr: SyntaxFormat_OptionalChainExpr,
-        preChildren: Array<SyntaxNodeImpl>): ?SyntaxNodeImpl {
+    private func transOptionalChainExpr(optionalChainExpr: SyntaxFormat_OptionalChainExpr): ?SyntaxNodeImpl {
         if (let Some(expr) <- optionalChainExpr.GetExpr()) {
             return transExpr(expr)
         }

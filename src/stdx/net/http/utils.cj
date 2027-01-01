@@ -9,16 +9,12 @@
 package stdx.net.http
 
 import stdx.encoding.base64.toBase64String
-import stdx.encoding.url.{URL, Form}
+import stdx.encoding.url.URL
 import stdx.net.tls.TlsClientConfig
 import stdx.net.tls.common.{TlsConfig, TlsException}
 import std.collection.*
 import std.convert.Parsable
-import std.fs.*
-import std.io.*
 import stdx.log.*
-import std.process.*
-import std.net.*
 import std.time.*
 import std.sync.*
 
@@ -29,32 +25,6 @@ let shortDayOfWeekForm: Array<Str> = [Str("Sun"), Str("Mon"), Str("Tue"), Str("W
 let shortMonthForm: Array<Str> = [Str("Jan"), Str("Feb"), Str("Mar"), Str("Apr"), Str("May"), Str("Jun"), Str("Jul"),
     Str("Aug"), Str("Sep"), Str("Oct"), Str("Nov"), Str("Dec")]
 extend Int64 {
-    func toHexString(): String {
-        var num: Int64 = this
-        var arrSize: Int64 = 0
-        for (_ in 0..16) {
-            if (num > 0) {
-                arrSize++
-                num = num >> 4
-            } else {
-                break
-            }
-        }
-
-        let arr = Array<Byte>(arrSize, repeat: b'0')
-        num = this
-        for (i in arrSize - 1..-1 : -1) {
-            if (num > 0) {
-                let item = num & MASK_I64
-                arr[i] = INT64_TO_HEX[Int64(item)]
-                num = num >> 4
-            } else {
-                break
-            }
-        }
-        return String.fromUtf8(arr)
-    }
-
     static func fromHexStr(hexRaw: Str): Int64 {
         if (hexRaw.isEmpty()) {
             throw IllegalArgumentException("Invalid argument 'hexRaw': string is empty.")
@@ -479,10 +449,6 @@ func currentHttpDate(): CachedHttpDate {
     } finally {
         refreshingDate.store(false)
     }
-}
-
-func getRFC1123String(_: Array<Byte>): Str {
-    Str(currentHttpDate().headerBytes)
 }
 
 func getRFC1123String(dateArr: Array<Byte>, t!: DateTime): Str {

@@ -179,10 +179,6 @@ func isTokenString(str: String): Bool {
     return Str(str).isValidToken()
 }
 
-func checkValueBytes(b: Byte): Bool {
-    return (b >= 0x20u8 || b == 0x09u8) && b != 0x7fu8
-}
-
 func splitValuesByComma(values: Collection<String>): ArrayList<String> {
     let res = ArrayList<String>()
     for (value in values) {

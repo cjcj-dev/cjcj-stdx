@@ -8,7 +8,6 @@
 
 package stdx.net.http
 
-import std.console.Console
 import std.env.*
 import stdx.logger.SimpleLogger
 import stdx.log.*
@@ -51,10 +50,6 @@ func httpLogConn(logger: Logger, level: LogLevel, connId: ?UInt64, message: Stri
 
 func httpLog(logger: Logger, level: LogLevel, message: String, attrs: Array<Attr>) {
     logger.log(level, prefixedMessage(ThreadContext.connId, message), attrs)
-}
-
-func httpLogFatal(logger: Logger, message: String, attrs: Array<Attr>) {
-    httpLog(logger, LogLevel.FATAL, message, attrs)
 }
 
 func httpLogError(logger: Logger, message: String, attrs: Array<Attr>) {

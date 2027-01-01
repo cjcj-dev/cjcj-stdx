@@ -61,7 +61,7 @@ extend TlsContext {
 
     private func signCallbackWrapper(): CKeylessSignCallback {
         return {
-            key: CString, alg: CString, digestPtr: CPointer<Byte>, digestLen: Int64, written: CPointer<Int64> =>
+            key: CString, _: CString, digestPtr: CPointer<Byte>, digestLen: Int64, written: CPointer<Int64> =>
                 try {
                     if (key.isNull() || written.isNull() || digestLen < 0 || (digestLen > 0 && digestPtr.isNull())) {
                         return CPointer<Byte>()
@@ -283,8 +283,7 @@ extend TlsContext {
                     throw TlsException("Invalid argument 'items': expected X509Certificate type.")})
 
                 configureCustomCA(context, ca, exception)
-            case CustomVerify(callback) => setContextCustomVerify(callback)
-            case _ => throw TlsException("Invalid argument 'verifyMode': unsupported verify mode.")
+            case CustomVerify(_) => setContextCustomVerify()
         }
     }
 
@@ -329,7 +328,7 @@ extend TlsContext {
         }
     }
 
-    private func setContextCustomVerify(callback: CertificateVerifyCallbackFunction): Unit { // cjlint-ignore !G.FUN.02
+    private func setContextCustomVerify(): Unit {
         withContext<Unit> {
             nativeContext, _ =>
                 var dynMsg = DynMsg()

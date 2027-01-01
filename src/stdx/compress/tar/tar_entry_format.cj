@@ -20,12 +20,6 @@ extend Array<UInt8> {
     }
 }
 
-extend String {
-    operator func ==(other: Array<UInt8>): Bool {
-        return unsafe { this.rawData() } == other
-    }
-}
-
 public enum TarEntryFormat <: Equatable<TarEntryFormat> & ToString {
     V7 |    // Unix V7 (1979)
     Ustar | // POSIX.1-1988 (USTAR)

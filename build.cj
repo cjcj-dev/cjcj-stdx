@@ -69,6 +69,8 @@ let HOST_TRIPLE = "${hostArch}-${hostOs}"
 let OPENSSL_FFI = "cangjie-dynamicLoader-opensslFFI"
 let ZLIB_REPOSITORY = "https://gitcode.com/openharmony/third_party_zlib.git"
 let ZLIB_REVISION = "0a0c45d7e478826b59e67cc613be3e4b6957432c"
+let ZLIB_SOURCES = ["adler32.c", "compress.c", "crc32.c", "deflate.c", "gzclose.c", "gzlib.c", "gzread.c",
+    "gzwrite.c", "infback.c", "inffast.c", "inflate.c", "inftrees.c", "trees.c", "uncompr.c", "zutil.c"]
 
 class BuildError <: Exception {
     init(message: String) {
@@ -380,12 +382,26 @@ func opensslIncludeFlags(call: Invocation, tools: Toolchain): Array<String> {
 }
 
 func zlibSourceDirectory(): String {
-    let directory = env(["STDX_ZLIB_SOURCE_DIR"]) ?? "third_party/zlib"
-    if (!exists(directory + "/zlib.h")) {
+    let local = env(["STDX_ZLIB_SOURCE_DIR"])
+    let directory = local ?? "third_party/zlib"
+    if (local.isNone() && !exists(directory)) {
         println("stdx native: fetching zlib ${ZLIB_REVISION} into ${directory}")
-        runChecked("git", ["init", "-q", directory])
-        runChecked("git", ["-C", directory, "fetch", "-q", "--depth=1", "--no-tags", ZLIB_REPOSITORY, ZLIB_REVISION])
-        runChecked("git", ["-C", directory, "checkout", "-q", "--detach", ZLIB_REVISION])
+        ensureDirectory("third_party")
+        let staging = Directory.createTemp("third_party").toString()
+        try {
+            runChecked("git", ["init", "-q", staging])
+            runChecked("git", ["-C", staging, "fetch", "-q", "--depth=1", "--no-tags", ZLIB_REPOSITORY, ZLIB_REVISION])
+            runChecked("git", ["-C", staging, "checkout", "-q", "--detach", ZLIB_REVISION])
+            rename(staging, to: directory)
+        } finally {
+            if (exists(staging)) { remove(staging, recursive: true) }
+        }
+    }
+    for (name in ["zlib.h", "zconf.h"].concat(ZLIB_SOURCES)) {
+        let path = "${directory}/${name}"
+        if (!exists(path) || !FileInfo(path).isRegular()) {
+            throw BuildError("missing required zlib file: ${path}; check STDX_ZLIB_SOURCE_DIR")
+        }
     }
     return directory
 }
@@ -478,7 +494,7 @@ let WARNING_FLAGS = "-Wall -Wsign-compare -Wdate-time -Wextra -Wno-unused-parame
     "-Wno-format-nonliteral -Wframe-larger-than=100000 -Wvla -Wunused -Wfloat-equal"
 let CLANG_WARNING_FLAGS = "-Werror -Wconversion -Wno-shorten-64-to-32 -Wno-implicit-int-conversion " +
     "-Wno-sign-conversion -Wno-string-conversion"
-let C_FLAGS = "-std=gnu11 -Wshadow -Wstrict-prototypes -Wno-implicit-function-declaration"
+let C_FLAGS = "-std=gnu11 -Wshadow -Wstrict-prototypes"
 let CXX_FLAGS = "-std=c++17 -Wswitch-default -Wcast-qual -Wcast-align -Wnon-virtual-dtor " +
     "-Wdelete-non-virtual-dtor -Woverloaded-virtual -Weffc++"
 
@@ -572,15 +588,13 @@ class NativeBuild {
     private func compileZlib(source: String): ArrayList<String> {
         let members = ArrayList<String>()
         ensureDirectory(objects + "/zlib")
-        for (name in listFiles(source)) {
-            if (name.endsWith(".c")) {
-                let object = "${objects}/zlib/${name}.o"
-                let arguments = baseFlags(false)
-                arguments.add(all: ["-w", "-D_LARGEFILE64_SOURCE=1", "-I" + source, "-c", "${source}/${name}", "-o",
-                    object])
-                jobs.add((tools.cc, arguments.toArray()))
-                members.add(object)
-            }
+        for (name in ZLIB_SOURCES) {
+            let object = "${objects}/zlib/${name}.o"
+            let arguments = baseFlags(false)
+            if (!isWindows(call.target)) { arguments.add("-DHAVE_UNISTD_H=1") }
+            arguments.add(all: ["-D_LARGEFILE64_SOURCE=1", "-I" + source, "-c", "${source}/${name}", "-o", object])
+            jobs.add((tools.cc, arguments.toArray()))
+            members.add(object)
         }
         return members
     }
@@ -608,7 +622,7 @@ class NativeBuild {
         runChecked(tools.cc, arguments.toArray())
     }
 
-    func run(units: Array<NativeUnit>): Unit {
+    func run(units: Array<NativeUnit>, zlib: String): Unit {
         let target = call.target
         for (directory in [objects, output + "/static", output + "/static-strong", output + "/dynamic"]) {
             resetDirectory(directory)
@@ -637,7 +651,6 @@ class NativeBuild {
                 extra.add(all: opensslFlags)
             }
             if (unit.library == "stdx.compress.zlibFFI") {
-                let zlib = zlibSourceDirectory()
                 extra.add("-I" + zlib)
                 members.add(all: compileZlib(zlib))
             } else if (target == "wasm32-js" && unit.library.startsWith("stdx.crypto.")) {
@@ -1022,7 +1035,6 @@ func printDirectives(call: Invocation, units: Array<NativeUnit>): Unit {
             println("cjpm::rerun-if-changed=${file}")
         }
     }
-    println("cjpm::rerun-if-changed=${zlibSourceDirectory()}")
     if (!isWasm(call.target)) {
         let flat = sdkHome() + "/third_party/flatbuffers"
         let flatc = flat + "/bin/flatc" + HOST_EXE
@@ -1060,7 +1072,9 @@ func preBuild(): Int64 {
     let call = invocation()
     let units = nativeUnits()
     checkSourceTable(units)
-    NativeBuild(call, Toolchain(call)).run(units)
+    let zlib = zlibSourceDirectory()
+    println("cjpm::rerun-if-changed=${zlib}")
+    NativeBuild(call, Toolchain(call)).run(units, zlib)
     printDirectives(call, units)
     if ((getVariable("STDX_NATIVE_ONLY") ?? "") == "1") {
         return 0

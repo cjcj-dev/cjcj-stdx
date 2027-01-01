@@ -1613,9 +1613,9 @@ class HttpServer2 <: ProtocolService {
                 // unblock handle threads, which is writing body
                 stream.status = Closed
                 stream.cancelAllTimers()
-                stream.windowMonitor.lock()
-                stream.windowMonitor.notifyAll()
-                stream.windowMonitor.unlock()
+                stream.windowMonitor.mutex.lock()
+                stream.windowMonitor.condition.notifyAll()
+                stream.windowMonitor.mutex.unlock()
             }
         }
 

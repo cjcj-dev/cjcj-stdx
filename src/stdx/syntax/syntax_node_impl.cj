@@ -72,7 +72,7 @@ class NonTerminal <: SyntaxNodeImpl {
                         stack.add(nt.children[i])
                     }
                 case t: Terminal => sb.append(t.toString())
-                case _ => "Unknown"
+                case _ => ()
             }
         }
         sb.toString()

@@ -353,13 +353,6 @@ struct Str <: ToString & Equatable<Str> & Hashable {
         return size != 0 && raw[0] == b
     }
 
-    func removeLast(b: Byte): Str {
-        match (endWith(b)) {
-            case true => return slice(0, end: size - 1) // remove last byte
-            case false => return this
-        }
-    }
-
     // The dispatch only selects a candidate. Compare every byte, including
     // punctuation, before treating a caller's name as a validated token.
     func headerId(): Int64 {
@@ -455,24 +448,6 @@ func headerCandidate(size: Int64, first: Byte): Int64 {
         case 17 => HDR_TRANSFER_ENCODING
         case _ => return HDR_CUSTOM
     }
-}
-
-// The caller has checked every byte of this nonempty token and owns the
-// window until return. Extension names get their own lowercase storage.
-unsafe func nativeHeaderName(ptr: CPointer<Byte>, size: Int64): (Str, Int64) {
-    let lower = ASCII_LOWER_LUT
-    let id = headerCandidate(size, lower[Int64(ptr.read(0))])
-    if (id >= 0) {
-        let target = headerNames[id].rawData()
-        if (eqAsciiLowerRaw(ptr, 0, target)) {
-            return (Str(headerNames[id]), id)
-        }
-    }
-    let key = Array<Byte>(size, repeat: 0)
-    for (i in 0..size) {
-        key[i] = lower[Int64(ptr.read(i))]
-    }
-    return (Str(key), HDR_CUSTOM)
 }
 
 interface HeaderBuffer {

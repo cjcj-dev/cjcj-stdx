@@ -406,15 +406,6 @@ func decode(str: String, isQuery!: Bool = false): String {
 /**
  * Hexadecimal characters are converted into decimal numbers of the UInt8 type.
  */
-func hexToDec(c: Rune): UInt8 {
-    match {
-        case r'0' <= c && c <= r'9' => UInt8(UInt32(c) - UInt32(r'0'))
-        case r'a' <= c && c <= r'f' => UInt8(UInt32(c) - UInt32(r'a') + UInt32(10))
-        case r'A' <= c && c <= r'F' => UInt8(UInt32(c) - UInt32(r'A') + UInt32(10))
-        case _ => UInt8(0)
-    }
-}
-
 func hexToDec(b: Byte): UInt8 {
     match {
         case b'0' <= b && b <= b'9' => b - b'0'

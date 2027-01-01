@@ -10,8 +10,8 @@ package stdx.net.http
 
 import std.net.*
 import std.io.*
-import std.collection.{ArrayList, HashMap}
-import std.sync.{Monitor, Mutex, AtomicUInt32, AtomicInt64, AtomicBool, AtomicUInt64, SyncCounter}
+import std.collection.ArrayList
+import std.sync.{Mutex, AtomicUInt32, AtomicInt64, AtomicBool, AtomicUInt64, SyncCounter}
 import std.convert.Parsable
 import std.time.MonoTime
 import stdx.net.tls.common.TlsConnection
@@ -63,7 +63,7 @@ class Stream {
     // we didn't provide method to set settings frame when server serving, so localWindow will never be negative, and never exceeds UInt32.Max
     var remoteWindow: AtomicInt64
     var localWindow: AtomicUInt32
-    let windowMonitor = Monitor()
+    let windowMonitor = WaitQueue()
 
     // queuePriority is 7 - urgency, cause in SPMCLevelQueue, bigger number means higher level
     // urgency falls in 0 ~ 7, 0 means highest level, the default value is 3
@@ -104,12 +104,9 @@ class Stream {
         this.localWindow = AtomicUInt32(0)
     }
 
-    mut prop server: HttpServer2 {
+    prop server: HttpServer2 {
         get() {
             _server ?? throw HttpException("Server in stream is None.")
-        }
-        set(v) {
-            _server = v
         }
     }
 
@@ -335,9 +332,9 @@ class Stream {
                 "WINDOW_UPDATE frame causes remote window on stream '${streamId}' to exceed 2^31-1.")
         }
         remoteWindow.fetchAdd(Int64(frame.increment))
-        windowMonitor.lock()
-        windowMonitor.notifyAll()
-        windowMonitor.unlock()
+        windowMonitor.mutex.lock()
+        windowMonitor.condition.notifyAll()
+        windowMonitor.mutex.unlock()
     }
 
     private func rstErrorDesciption(errorCode: UInt32): (String, String) {
@@ -652,9 +649,9 @@ class Stream {
     }
 
     private func purgeStream(purge!: Bool = true, rstCount!: Bool = true): Unit {
-        windowMonitor.lock()
-        windowMonitor.notifyAll()
-        windowMonitor.unlock()
+        windowMonitor.mutex.lock()
+        windowMonitor.condition.notifyAll()
+        windowMonitor.mutex.unlock()
 
         server.purgeStream(this, purge, rstCount)
         return
@@ -692,7 +689,7 @@ class HttpEngineConn2 <: HttpEngineConn & InputStream {
     var requestAuthority = "" // for check host, value of host in headers should be the same with value of pseudoHeader :authority
 
     // flow control
-    let windowMonitor: Monitor
+    let windowMonitor: WaitQueue
 
     // websocket
     var upgrade: ?String = None
@@ -1215,9 +1212,9 @@ class HttpEngineConn2 <: HttpEngineConn & InputStream {
                     "[Stream#waitForWindow] server stream ${stream.streamId} wait for window_update, current window: ${window}"
                 )
             }
-            windowMonitor.lock()
-            windowMonitor.wait(timeout: Duration.millisecond * 10)
-            windowMonitor.unlock()
+            windowMonitor.mutex.lock()
+            windowMonitor.condition.wait(timeout: Duration.millisecond * 10)
+            windowMonitor.mutex.unlock()
         }
         return 0
     }
@@ -1474,46 +1471,19 @@ class StreamingSocket2 <: StreamingSocket {
     }
 }
 
-func putOrThrow(map: HashMap<String, String>, name: String, value: String): Unit {
-    if (map.contains(name)) {
-        throw HttpStreamException(ProtocolError, "Pseudo header '${name}' is set more than once.")
-    } else {
-        map.add(name, value)
-    }
-}
-
-func containsOrThrow(headers: HashMap<String, String>, name: String): Unit {
-    if (!headers.contains(name)) {
-        throw HttpStreamException(ProtocolError, "Malformed request: pseudoHeaders missing required field '${name}'.")
-    }
-}
-
 func parsePriority(value: String): Int64 {
-    var urgency = 3
-
-    let pMap = HashMap<String, String>()
-    let pArr = value.split(",")
-    for (p in pArr) {
+    // Only the last urgency member matters. RFC 9218 defaults invalid values to 3.
+    var urgency = ""
+    for (p in value.split(",")) {
         let kv = p.split("=")
-        if (kv.size == 2) {
-            pMap.add(kv[0].trimAscii(), kv[1].trimAscii())
-        } else if (kv.size == 1) {
-            pMap.add(kv[0].trimAscii(), "")
+        if (kv.size == 2 && kv[0].trimAscii() == "u") {
+            urgency = kv[1].trimAscii()
+        } else if (kv.size == 1 && kv[0].trimAscii() == "u") {
+            urgency = ""
         }
     }
-    if (let Some(u) <- pMap.get("u")) {
-        try {
-            let parsed = Int64.parse(u) //may throw IllegalArgumentException
-            // RFC 9218: the urgency parameter must be an integer in 0..7; any
-            // out-of-range value is invalid and treated as absent (default 3),
-            // otherwise `MAX_URGENCY - urgency` below may overflow
-            if (parsed >= 0 && parsed <= MAX_URGENCY) {
-                urgency = parsed
-            }
-        } catch (e: IllegalArgumentException) {}
-    }
-
-    return urgency
+    let parsed = Int64.tryParse(urgency) ?? return 3
+    return if (parsed >= 0 && parsed <= MAX_URGENCY) { parsed } else { 3 }
 }
 
 func checkAndSetCl(responseBuilder: HttpResponseBuilder, setCl: Bool): Unit {

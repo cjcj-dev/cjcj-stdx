@@ -531,32 +531,6 @@ class FieldsWriter {
         }
     }
 
-    func write(input: Byte): Unit {
-        if (bufferIdx == blockSize) {
-            flush(false)
-        }
-        buffer[bufferIdx] = input
-        bufferIdx++
-    }
-
-    func write(input: ArrayList<Byte>): Unit {
-        let raw = unsafe { input.getRawArray() }
-        var srcIdx = 0
-        let srcEnd = input.size
-
-        while (srcIdx < srcEnd) { // visit source data
-            if (bufferIdx == blockSize) {
-                flush(false)
-            }
-
-            let copyLen = min(srcEnd - srcIdx, blockSize - bufferIdx)
-            raw.copyTo(buffer, srcIdx, bufferIdx, copyLen)
-
-            srcIdx += copyLen
-            bufferIdx += copyLen
-        }
-    }
-
     func write(input: Array<Byte>): Unit {
         var srcIdx = 0
         let srcEnd = input.size

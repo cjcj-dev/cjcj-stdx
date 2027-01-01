@@ -8,7 +8,6 @@
 
 package stdx.crypto.keys
 
-import stdx.crypto.digest.*
 import stdx.crypto.common.*
 import std.sync.AtomicReference
 
@@ -150,12 +149,7 @@ public class SM2PublicKey <: PublicKey {
     }
 
     public static func decodeFromPem(text: String): SM2PublicKey {
-        try {
-            var pubKey = GeneralPublicKey.decodeFromPem(text)
-            SM2PublicKey(pubKey.encodeToDer())
-        } catch (e: CryptoException | CryptoException) {
-            throw CryptoException(e.message)
-        }
+        SM2PublicKey(GeneralPublicKey.decodeFromPem(text).encodeToDer())
     }
 
     public func verify(data: Array<Byte>, sig: Array<Byte>): Bool {

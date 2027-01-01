@@ -8,7 +8,9 @@
 
 package stdx.compress.tar
 
-import std.fs.{Path, FileInfo}
+import std.fs.Path
+@When[os == "Windows"]
+import std.fs.FileInfo
 
 private class AutoCString <: Resource {
     let str: CString
@@ -222,7 +224,7 @@ class Native {
     }
 
     @When[os != "Windows"]
-    static func setChangeTime(path: Path, timestamp: Int64): Unit { // cjlint-ignore !G.FUN.02
+    static func setChangeTime(_: Path, _: Int64): Unit { // cjlint-ignore !G.FUN.02
         // Can not modify change time on unix
     }
 

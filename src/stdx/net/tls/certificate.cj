@@ -10,7 +10,6 @@ package stdx.net.tls
 
 import stdx.crypto.x509.*
 import stdx.crypto.common.*
-import stdx.net.tls.common.*
 
 type CertificateVerifyCallbackFunction = (Array<Certificate>) -> Bool
 

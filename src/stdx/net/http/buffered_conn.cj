@@ -51,14 +51,6 @@ class NativeBufPool {
         }
         buf.disposePooled()
     }
-
-    func drain(): Unit {
-        for (slot in slots) {
-            if (let Some(buf) <- slot.swap(None)) {
-                buf.disposePooled()
-            }
-        }
-    }
 }
 
 let httpWindows = NativeBufPool(READ_CHUNK_SIZE, 4)
@@ -584,13 +576,6 @@ class BufferedReader {
         }
     }
 
-    func idle(): Unit {
-        if (remainingData == 0) {
-            reset()
-            buf = Str.empty.raw
-        }
-    }
-
     func waitForByte(): Unit {
         reset()
         buf = Array<Byte>(1, repeat: 0)
@@ -1063,10 +1048,6 @@ class BufferedWriter {
     private var stageArr: Array<Byte> = Str.empty.raw
     var stagedLen: Int64 = 0
 
-    prop hasStaged: Bool {
-        get() { stagedLen > 0 }
-    }
-
     func releaseWindows(): Unit {
         if (let Some(w) <- window) {
             window = None
@@ -1253,19 +1234,8 @@ class BufferedWriter {
 
     var curWrite = 0
 
-    var _logger: ?Logger = None
-
     init(socket: StreamingSocket) {
         this.socket = socket
-    }
-
-    mut prop logger: Logger {
-        get() {
-            _logger ?? throw HttpException("Logger is not set for BufferedWriter.")
-        }
-        set(v) {
-            _logger = v
-        }
     }
 
     func write(data: Array<Byte>): Unit {
@@ -1366,7 +1336,6 @@ class BufferedConn <: StreamingSocket {
         set(v) {
             _logger = v
             bufferedReader.logger = v
-            bufferedWriter.logger = v
         }
     }
 

@@ -17,37 +17,6 @@ const MAX_TRAILER_LINE_COUNT = 64
 const NULL_BYTE = "\0"
 const CHUNK_SIZE = 8 * 1024
 const DEFAULT_HEADER_CAPACITY = 8
-@When[arch != "wasm32"]
-let VALID_HOST_SYMBOLS: Array<Byte> = [
-    // cjlint-ignore -start !G.OTH.03
-    // Refer to RFC spec, where sub-delims is:
-    // https://www.rfc-editor.org/rfc/rfc3986#section-2.2
-    //      sub-delims  = "!" / "$" / "&" / "'" / "(" / ")" / "*" / "+" / "," / ";" / "="
-    //
-    // Where unreserved is:
-    // https://www.rfc-editor.org/rfc/rfc3986#section-2.3
-    // cjlint-ignore -end
-    //      unreserved  = ALPHA / DIGIT / "-" / "." / "_" / "~"
-    b'!', // sub-delims
-    b'$', // sub-delims
-    b'&', // sub-delims
-    b'\'', // sub-delims
-    b'(', // sub-delims
-    b')', // sub-delims
-    b'*', // sub-delims
-    b'+', // sub-delims
-    b',', // sub-delims
-    b';', // sub-delims
-    b'=', // sub-delims
-    b'%', // pct-encoded (and used in IPv6 zones)
-    b'-', // unreserved
-    b'.', // unreserved
-    b'_', // unreserved
-    b'~', // unreserved
-    b':', // IPv6address + Host expression's optional port
-    b'[', // enclosing the IP literal
-    b']' // enclosing the IP literal
-]
 
 // server.cj
 const SERVER_COROUTINE_POOL_CAPACITY = 2 * 10 ** 6
