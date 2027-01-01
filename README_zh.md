@@ -10,13 +10,12 @@
 
 - `src/` 包含 stdx 源码及 WASI 平台实现。
 - `build/` 和 `third_party/` 包含构建脚本、工具链配置和第三方依赖的构建规则。
-- `schema/` 包含语法树的 FlatBuffers 定义。CHIR 定义由 SDK 提供。
 - `src/stdx/` 各包中的 `*_test.cj` 包含单元测试。`tests/` 包含构建、模式、原生 ABI 和 WASI 检查。
 - `doc/` 和 `figures/` 包含参考文档和架构图。
 
 ## 编译构建
 
-请使用与本仓库匹配的仓颉 SDK，确保其中包含 FlatBuffers 工具和 CHIR 定义。不同版本间的 API 和 ABI 可能不兼容。
+请使用与本仓库匹配的仓颉 SDK。不同版本间的 API 和 ABI 可能不兼容。
 
 ### Linux x86_64
 

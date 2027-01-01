@@ -682,22 +682,6 @@ if(NOT CANGJIE_WASM AND NOT CANGJIE_CJPM_BUILD_TYPE)
         PACKAGE_NAME "flatbuffers"
         SOURCE_DIR $ENV{CANGJIE_HOME}/third_party/flatbuffers/cangjie
         DEPENDS ${FLATBUFFERS_DEPENDENCIES})
-    # Shared libraries FORCE_LINK this archive; static libraries below include
-    # its generated object so installed consumers need no private archive path.
-    if(NOT CANGJIE_BUILD_WITHOUT_CHIR OR NOT CANGJIE_BUILD_WITHOUT_SYNTAX)
-        add_library(cangjie-flatbuffers STATIC ${output_cj_object_dir}/flatbuffers.o)
-        set_target_properties(cangjie-flatbuffers PROPERTIES LINKER_LANGUAGE C)
-        set_source_files_properties(${output_cj_object_dir}/flatbuffers.o PROPERTIES GENERATED TRUE)
-        add_dependencies(cangjie-flatbuffers cangjie${BACKEND_TYPE}Flatbuffers)
-        # Hide Cangjie package `flatbuffers` symbols force-linked into
-        # libstdx.chir.so / libstdx.syntax.so. std.ast embeds the same package;
-        # DEFAULT visibility would allow ELF interposition across the three DSOs.
-        # Darwin uses two-level namespace; MinGW exports all symbols.
-        set(EXCLUDE_FLATBUFFERS_OPTION)
-        if(NOT DARWIN AND NOT MINGW)
-            set(EXCLUDE_FLATBUFFERS_OPTION ${LINKER_OPTION_PREFIX}--exclude-libs=libcangjie-flatbuffers.a)
-        endif()
-    endif()
 endif()
 
 add_cangjie_library(
@@ -785,36 +769,19 @@ if(NOT CANGJIE_WASM AND NOT CANGJIE_CJPM_BUILD_TYPE AND NOT CANGJIE_BUILD_WITHOU
         SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/stdx/chir
         HOST_MACROS ${chir_host_macros}
         DEPENDS ${CHIR_DEPENDENCIES})
-    if(TARGET CHIR_FLATC_OUTPUTS)
-        add_dependencies(cangjie${BACKEND_TYPE}Chir CHIR_FLATC_OUTPUTS)
-    endif()
 
     make_cangjie_lib(
         chir IS_SHARED
-        DEPENDS cangjie${BACKEND_TYPE}Chir cangjie-flatbuffers cangjie${BACKEND_TYPE}Flatbuffers
+        DEPENDS cangjie${BACKEND_TYPE}Chir
         CANGJIE_STD_LIB_LINK
             std-core
             std-collection
             std-fs
-        OBJECTS ${output_cj_object_dir}/stdx/chir.o
-        FORCE_LINK_ARCHIVES cangjie-flatbuffers
-        FLAGS ${EXCLUDE_FLATBUFFERS_OPTION})
-    add_library(stdx.chir STATIC ${output_cj_object_dir}/stdx/chir.o
-        ${output_cj_object_dir}/flatbuffers.o)
+        OBJECTS ${output_cj_object_dir}/stdx/chir.o)
+    add_library(stdx.chir STATIC ${output_cj_object_dir}/stdx/chir.o)
     set_target_properties(stdx.chir PROPERTIES LINKER_LANGUAGE C)
-    add_dependencies(stdx.chir cangjie${BACKEND_TYPE}Chir cangjie-flatbuffers)
+    add_dependencies(stdx.chir cangjie${BACKEND_TYPE}Chir)
     install(TARGETS stdx.chir DESTINATION ${output_triple_name}_${CJNATIVE_BACKEND}${SANITIZER_SUBPATH}/static/stdx)
-    if(NOT DARWIN AND NOT MINGW AND NOT WIN32)
-        get_target_property(_stdx_chir_so chir CJ_LIB_OUTPUT_FILE)
-        add_custom_command(
-            TARGET chir POST_BUILD
-            COMMAND ${CMAKE_COMMAND}
-                -DLIB=${_stdx_chir_so}
-                -DNM=${CMAKE_NM}
-                -P ${CMAKE_CURRENT_LIST_DIR}/CheckFlatbuffersSymbolsHidden.cmake
-            COMMENT "Checking Cangjie flatbuffers symbols are hidden in libstdx.chir"
-            VERBATIM)
-    endif()
 endif()
 
 # plugin / CHIR compiler plugins (also built for cross-compiled target packages).
@@ -863,22 +830,12 @@ if(NOT CANGJIE_WASM AND NOT CANGJIE_CJPM_BUILD_TYPE AND NOT CANGJIE_BUILD_WITHOU
     # Compile-time macro for host cjc lives in the isolated host closure whenever an
     # explicit host SDK is provided; the shipped target libraries remain under lib/.
     if(STDX_HOST_CLOSURE_ENABLED)
-        set(_host_chir_exclude)
-        if(NOT CMAKE_HOST_APPLE AND NOT CMAKE_HOST_WIN32)
-            set(_host_chir_exclude -Wl,--exclude-libs=libcangjie-flatbuffers.a)
-        endif()
         make_host_cangjie_shared_lib(
             chir
             SOURCES ${CHIR_SRCS}
             SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/stdx/chir
             STD_LINK std-core std-collection std-fs
-            FORCE_LINK_ARCHIVES ${STDX_HOST_FLATBUFFERS_ARCHIVE}
-            FLAGS ${_host_chir_exclude}
-            DEPENDS cangjie${BACKEND_TYPE}ChirToStringMacroHost
-                ${CHIR_FLATC_SOURCE_FILES} host_cangjie_flatbuffers ${STDX_HOST_FLATBUFFERS_ARCHIVE})
-        if(TARGET CHIR_FLATC_OUTPUTS)
-            add_dependencies(host_stdx_chir CHIR_FLATC_OUTPUTS)
-        endif()
+            DEPENDS cangjie${BACKEND_TYPE}ChirToStringMacroHost)
         make_host_cangjie_shared_lib(
             plugin.manager
             SOURCES ${PLUGIN_MANAGER_SRCS}

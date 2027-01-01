@@ -10,13 +10,12 @@
 
 - `src/` contains the stdx packages and WASI implementations.
 - `build/` and `third_party/` contain build scripts, toolchain settings and dependency build rules.
-- `schema/` contains the FlatBuffers schema for syntax trees. The SDK supplies the CHIR schema.
 - `src/stdx/` packages keep their unit tests in `*_test.cj`. `tests/` contains build, schema, native ABI and WASI checks.
 - `doc/` and `figures/` contain reference documentation and architecture diagrams.
 
 ## Build from source
 
-Use a matching Cangjie SDK with the FlatBuffers tools and CHIR schema. API and ABI compatibility can vary across versions.
+Use a matching Cangjie SDK. API and ABI compatibility can vary across versions.
 
 ### Linux x86_64
 

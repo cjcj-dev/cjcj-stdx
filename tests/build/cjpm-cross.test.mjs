@@ -90,31 +90,33 @@ else if (args.includes('--package')) {
   env.STDX_DARWIN_LD = '/tools/ld64.lld-19';
   env.STDX_DARWIN_RT = '/compiler rt/libclang_rt.osx.a';
   put(`runtime/lib/${tuple}/libcangjie-runtime.dylib`);
-  for (const name of ['fuzz', 'syntax']) put(`out/${env.STDX_TARGET}/release/stdx/libstdx.${name}.a`, archive);
+  for (const name of ['fuzz', 'syntax', 'chir']) put(`out/${env.STDX_TARGET}/release/stdx/libstdx.${name}.a`, archive);
   const openssl = ['cangjie-dynamicLoader-opensslFFI', 'stdx.crypto.keysFFI', 'stdx.crypto.x509FFI', 'stdx.net.tlsFFI'];
   for (const name of openssl) {
     put(`${native}/static-strong/lib${name}.a`, archive);
     put(`${native}/dynamic/lib${name}.dylib`);
   }
   for (const name of [...openssl, ...['compress.tar', 'compress.zlib', 'encoding.json', 'encoding.json.stream',
-    'syntax', 'fuzz'].map(n => `stdx.${n}FFI`)]) put(`${native}/static/lib${name}.a`, archive);
-  const privateLib = `build-script-cache/flatbuffers-private/${env.STDX_TARGET}/flatbuffers/libflatbuffers.a`;
+    'fuzz'].map(n => `stdx.${n}FFI`)]) put(`${native}/static/lib${name}.a`, archive);
   const member = put('guest.o', 'target member');
-  execFileSync(env.STDX_AR, ['rcs', put(privateLib, archive), member], { cwd });
+  execFileSync(env.STDX_AR, ['rcs', `${native}/static/libstdx.fuzzFFI.a`, member], { cwd });
   post();
   const links = fs.readFileSync(path.join(cwd, 'links'), 'utf8').trim().split('\n').map(JSON.parse);
-  assert.equal(links.length, 2);
+  assert.equal(links.length, 3);
   for (const args of links) {
     const fuzz = args[args.indexOf('-o') + 1].endsWith('libstdx.fuzz.dylib');
     assert.equal(args.includes('-Wl,-undefined,dynamic_lookup'), fuzz);
     assert.equal(args.includes('-lstdx.fuzzFFI'), fuzz);
+    assert.ok(!args.some(a => /syntaxFFI|flatbuffers/.test(a)));
     assert.ok(args.includes('--ld-path=' + env.STDX_DARWIN_LD));
     assert.equal(args.filter(a => a === env.STDX_DARWIN_RT).length, 1);
     assert.ok(!args.some(a => /clang_rt[-.]builtins/.test(a)));
   }
-  const installed = `out/${tuple}/static/stdx/libstdx.syntax.a`;
-  const members = () => execFileSync(env.STDX_AR, ['t', installed], { cwd, encoding: 'utf8' }).trim();
-  assert.equal(members(), 'guest.o');
+  const membersOf = pkg => execFileSync(env.STDX_AR, ['t', `out/${tuple}/static/stdx/libstdx.${pkg}.a`],
+    { cwd, encoding: 'utf8' }).trim();
+  assert.equal(membersOf('fuzz'), 'guest.o');
+  assert.equal(membersOf('syntax'), '');
+  assert.equal(membersOf('chir'), '');
   const linux = 'linux_aarch64_cjnative';
   env.STDX_TARGET = 'aarch64-unknown-linux-gnu';
   put(`runtime/lib/${linux}/libcangjie-runtime.so`);
@@ -134,5 +136,5 @@ else if (args.includes('--package')) {
   const missing = spawnSync(hook, ['post-build'], { cwd, env, encoding: 'utf8' });
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /missing required FFI: .*static-strong/);
-  assert.equal(members(), 'guest.o');
+  assert.equal(membersOf('fuzz'), 'guest.o');
 });
