@@ -16,14 +16,17 @@ import std.fs.*
  * @param root Pointer to the first serialized byte; must not be null.
  * @param length Byte length of the buffer.
  * @return The populated `Package` instance.
- * @exception CHIRException when `root` is null.
+ * @exception CHIRException when `root` is null or the wire buffer is malformed.
  */
 public func deserializePackage(root: CPointer<UInt8>, length: Int64): Package {
     if (root.isNull()) {
         throw CHIRException("Cannot deserialize a package from a null root pointer.")
     }
+    if (length < 8 || length > MAX_CHIR_BYTES) {
+        throw CHIRException("Invalid CHIR buffer length: ${length}")
+    }
     let pkgBuf = Array<UInt8>(length, {x: Int64 => unsafe { root.read(x) }})
-    let pkgFormat = CHIRFormat_CHIRPackage(pkgBuf, 0)
+    let pkgFormat = CHIRFormat_CHIRPackage(CHIRWireTable.root(pkgBuf))
     // Do not publish a partially decoded context if validation fails.
     let pkg = preservingCHIRContext({ => deserializePackage(pkgFormat) })
     pkg._context.activate()
@@ -47,7 +50,7 @@ private func deserializePackageAccessLevel(accessLevel: CHIRFormat_PackageAccess
 
 // FlatBuffers fields are optional on the wire. A selected union arm and its base are required.
 private func requiredField<T>(field: ?T): T {
-    field ?? throw NoneValueException()
+    field ?? throw CHIRException("Missing required CHIR field")
 }
 
 private func literalBase(literal: ?CHIRFormat_LiteralValue): CHIRFormat_Value {

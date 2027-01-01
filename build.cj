@@ -96,10 +96,6 @@ func compilerPath(): String {
     env(["CJPM_CJC"]) ?? (sdkHome() + "/bin/cjc" + HOST_EXE)
 }
 
-func flatbuffersDir(triple: String): String {
-    "build-script-cache/flatbuffers-private/${triple}/flatbuffers"
-}
-
 func darwinLinkOptions(arguments: ArrayList<String>): Unit {
     if (let Some(ld) <- env(["STDX_DARWIN_LD"])) {
         arguments.add("--ld-path=" + ld)
@@ -710,8 +706,7 @@ class Staging {
     }
 
     // Applications link only the archives of the packages they import, so each package archive
-    // carries the native objects it calls. stdx.chir also carries a private
-    // flatbuffers build.
+    // carries the native objects it calls.
     private func nativeArchives(name: String): Array<String> {
         match (name) {
             case "libstdx.compress.tar.a" => ["libstdx.compress.tarFFI.a"]
@@ -731,9 +726,6 @@ class Staging {
     private func stagePackageArchive(name: String, directory: String, inputs: HashMap<String, String>): Unit {
         copyInto("${compiled}/${name}", directory)
         let additions = ArrayList<String>()
-        if (name == "libstdx.chir.a") {
-            additions.add(flatbuffersDir(call.target) + "/libflatbuffers.a")
-        }
         for (archive in nativeArchives(name)) {
             additions.add(inputs[archive])
         }
@@ -902,9 +894,6 @@ class Staging {
                 required.add(file)
                 required.add(strong[archive])
             }
-            if (packages.contains("stdx.chir")) {
-                required.add(flatbuffersDir(call.target) + "/libflatbuffers.a")
-            }
             for (file in required) {
                 if (!exists(file)) {
                     throw BuildError("missing required FFI: ${file}")
@@ -1022,13 +1011,6 @@ func printDirectives(call: Invocation, units: Array<NativeUnit>): Unit {
             println("cjpm::rerun-if-changed=${file}")
         }
     }
-    if (!isWasm(call.target)) {
-        let flat = sdkHome() + "/third_party/flatbuffers"
-        let flatc = flat + "/bin/flatc" + HOST_EXE
-        println("cjpm::rerun-if-changed=${flatc}")
-        println("cjpm::rerun-if-changed=${flat}/include")
-        println("cjpm::rerun-if-changed=${sdkHome()}/schema/StdxChirFormat.fbs")
-    }
     let native = "${NATIVE_ROOT}/${platformDirectory(call.target)}"
     println("cjpm::link-search=native=${canonicalize(native + "/static")}")
     for (unit in units) {
@@ -1061,12 +1043,7 @@ func preBuild(): Int64 {
     if ((getVariable("STDX_NATIVE_ONLY") ?? "") == "1") {
         return 0
     }
-    // Even for cross builds cjpm verifies the host's bin-dependencies.
-    buildPrivateFlatbuffers(call)
     preparePackages(call.target)
-    if (!isWasm(call.target) && generateFlatbuffersCjSources() != 0) {
-        return 1
-    }
     return 0
 }
 
@@ -1082,11 +1059,8 @@ func postBuild(): Int64 {
 
 func preClean(): Int64 {
     cleanPackages()
-    for (path in [NATIVE_ROOT, "build-script-cache/flatbuffers-private",
-        "src/stdx/chir/StdxChirFormat_generated.cj"]) {
-        if (exists(path)) {
-            remove(path, recursive: true)
-        }
+    if (exists(NATIVE_ROOT)) {
+        remove(NATIVE_ROOT, recursive: true)
     }
     return 0
 }
@@ -1098,10 +1072,6 @@ main(): Int64 {
     try {
         return match (stage) {
             case "pre-build" => preBuild()
-            // cjpm test validates bin-dependencies before invoking pre-build.
-            case "pre-test" | "pre-update" | "pre-check" | "pre-tree" =>
-                buildPrivateFlatbuffers(invocation())
-                0
             case "post-build" => postBuild()
             case "pre-clean" => preClean()
             case _ => 0
@@ -1109,70 +1079,5 @@ main(): Int64 {
     } catch (error: BuildError) {
         eprintln("error: ${error.message}")
         return 1
-    }
-}
-
-// Generate bindings only in the staged packages so they don't enter the public API scan.
-func generateFlatbuffersCjSources(): Int64 {
-    let home = sdkHome()
-    let flatc = home + "/third_party/flatbuffers/bin/flatc" + HOST_EXE
-    if (!exists(Path(flatc))) {
-        println("Error: flatc not found: ${flatc}")
-        return 1
-    }
-
-    let (_, helpOut, helpErr) = executeWithOutput(flatc, ["--help"])
-    let hasPackageOpt = String.fromUtf8(helpOut).contains("--cangjie-package") ||
-        String.fromUtf8(helpErr).contains("--cangjie-package")
-
-    // The chir schema is shipped with the compiler SDK.
-    // Pass --cangjie-package when flatc supports it; older patched flatc binaries
-    // map the CHIRFormat namespace to stdx.chir directly.
-    let jobs: Array<(String, String, String)> = [
-        (home + "/schema/StdxChirFormat.fbs", "${PACKAGE_ROOT}/chir", "stdx.chir")
-    ]
-    for ((schema, outDir, packageName) in jobs) {
-        if (!exists(Path(schema))) {
-            println("Error: flatbuffers schema not found: ${schema}")
-            return 1
-        }
-        println("generating flatbuffers Cangjie sources from ${schema} ...")
-        let code = if (hasPackageOpt) {
-            execute(flatc, "--no-warnings", "--cangjie", "--cangjie-package", packageName, "-o", outDir, schema)
-        } else {
-            execute(flatc, "--no-warnings", "--cangjie", "-o", outDir, schema)
-        }
-        if (code != 0) {
-            println("Error: flatc failed for ${schema} (exit ${code})")
-            return code
-        }
-    }
-    return 0
-}
-
-func buildPrivateFlatbuffers(call: Invocation): Unit {
-    let srcDir = sdkHome() + "/third_party/flatbuffers/cangjie"
-    let compiler = compilerPath()
-    println("cjpm::rerun-if-changed=${srcDir}")
-    println("cjpm::rerun-if-changed=${compiler}")
-    let triples = ArrayList<String>([HOST_TRIPLE])
-    if (call.cross && !isWasm(call.target)) {
-        triples.add(call.target)
-    }
-    for (triple in triples) {
-        let outDir = flatbuffersDir(triple)
-        resetDirectory(outDir)
-        let arguments = ArrayList<String>(["--no-sub-pkg", "--output-type=staticlib", "-p", srcDir,
-            "--output", outDir + "/libflatbuffers.a", "-O2"])
-        if (triple != HOST_TRIPLE) {
-            arguments.add("--target=" + triple)
-        }
-        runChecked(compiler, arguments.toArray())
-        for (file in ["libflatbuffers.a", "flatbuffers.cjo"]) {
-            if (!exists("${outDir}/${file}")) {
-                throw BuildError("missing private flatbuffers artifact: ${outDir}/${file}")
-            }
-            println("cjpm::rerun-if-changed=${outDir}/${file}")
-        }
     }
 }

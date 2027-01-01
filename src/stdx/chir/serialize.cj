@@ -9,9 +9,6 @@
 package stdx.chir
 
 import std.collection.{HashMap, ArrayList}
-import flatbuffers.*
-
-const CHIR_FILE_IDENTIFIER = "CR01"
 
 // The C ABI has no release token. Keep nested results pinned in caller order.
 private let serializedResults = ThreadLocal<ArrayList<CPointerHandle<UInt8>>>()
@@ -60,7 +57,7 @@ private func serializePackageAccessLevel(accessLevel: AccessLevel): CHIRFormat_P
 // CHIR package serializer implementation (FlatBuffers).
 class CHIRSerializerImpl {
     private let pkg: Package
-    private let fbBuilder = Builder(0)
+    private let fbBuilder = CHIRWireBuilder()
 
     // ID maps from CHIR nodes to stable FlatBuffers slot ids (defs, expressions, types, values).
     private var def2Id = HashMap<CustomTypeDef, UInt32>()
@@ -1594,7 +1591,6 @@ class CHIRSerializerImpl {
             moduleAsmVec
         )
 
-        fbBuilder.finishWithFileIdentifier(rootTable, CHIR_FILE_IDENTIFIER.toArray())
-        return fbBuilder.finishedBytes()
+        return fbBuilder.finish(rootTable)
     }
 }
