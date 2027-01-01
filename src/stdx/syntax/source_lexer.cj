@@ -156,7 +156,7 @@ class SourceLexer {
     }
 
     private func slice(begin: Int64, end: Int64): String {
-        unsafe { String.fromUtf8Unchecked(bytes[begin..end]) }
+        text[begin..end]
     }
 
     private func report(begin: Int64, end: Int64, message: String, hint: String): Unit {
@@ -721,10 +721,12 @@ class SourceLexer {
             peek(at + 3) == b'\n')) {
             return symbol(TK_NOT_IN)
         }
-        for (size in 3..=1 : -1) {
-            if (at + size <= bytes.size) {
-                if (let Some(kind) <- symbolKind(slice(at, at + size))) {
-                    return symbol(kind)
+        if (ch < 0x80) {
+            for (size in 3..=1 : -1) {
+                if (at + size <= bytes.size && isAsciiRange(at, at + size)) {
+                    if (let Some(kind) <- symbolKind(slice(at, at + size))) {
+                        return symbol(kind)
+                    }
                 }
             }
         }
@@ -732,6 +734,15 @@ class SourceLexer {
             "unknown start of token: '${charText(begin)}'")
         at += if (let Some((_, size)) <- decode(at)) { size } else { 1 }
         make(TK_ILLEGAL, begin)
+    }
+
+    private func isAsciiRange(begin: Int64, end: Int64): Bool {
+        for (i in begin..end) {
+            if (bytes[i] >= 0x80) {
+                return false
+            }
+        }
+        true
     }
 
     private func scanDollar(): ParsedToken {

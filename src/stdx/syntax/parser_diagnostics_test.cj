@@ -175,4 +175,13 @@ class ParserDiagnosticsTest {
             }
         }
     }
+
+    @TestCase
+    func multibyteUtf8AfterPunctuationAndUnknownSymbol(): Unit {
+        @Expect(textOf("(名)\n"), "(名)")
+        @Expect(textOf("[中]\n"), "[中]")
+        @Expect(textOf("a==名\n"), "a==名")
+        @Expect(problemsOf("(名"), ["1:5-1:6 unclosed delimiter: '('"])
+        @Expect(problemsOf("€"), ["1:1-1:2 unknown start of token: '€'"])
+    }
 }
