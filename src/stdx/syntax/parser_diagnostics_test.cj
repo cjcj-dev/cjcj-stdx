@@ -147,6 +147,16 @@ class ParserDiagnosticsTest {
     }
 
     @TestCase
+    func oneErrorIsReportedPerRange(): Unit {
+        let tokens = cangjieLex("func f( { }")
+        let missing = "expected a argument name after '(' in parameter list, found '{'"
+        let (_, refreshed) = Parser.parseTokens(tokens, true)
+        @Expect(describe(refreshed), ["1:8-1:9 ${missing}"])
+        let (_, original) = Parser.parseTokens(tokens, false)
+        @Expect(describe(original), ["1:8-1:9 unclosed delimiter: '('", "1:9-1:10 ${missing}"])
+    }
+
+    @TestCase
     func compositeBackquotedNameIsNotAnIdentifier(): Unit {
         @Expect(problemsOf("`if` + `a b`\n"), ["1:8-1:13 expected expression after '+', found '`b`'"])
         let (node, diagnostics) = Parser.parseTokens(cangjieLex("`if` + `a b`"), false)

@@ -111,18 +111,30 @@ class DiagnosticSink {
         }
     }
 
+    /* Only the first problem reported for a range is kept, so that one mistake does not give several messages. */
     func problems(): ArrayList<ParseProblem> {
-        let all = ArrayList<ParseProblem>()
-        all.add(all: grammatical)
-        sort(all, stable: true, by: {
+        let sorted = ArrayList<ParseProblem>()
+        sorted.add(all: grammatical)
+        sort(sorted, stable: true, by: {
             a, b => if (a.begin < b.begin) {
                 Ordering.LT
             } else if (b.begin < a.begin) {
+                Ordering.GT
+            } else if (a.end < b.end) {
+                Ordering.LT
+            } else if (b.end < a.end) {
                 Ordering.GT
             } else {
                 Ordering.EQ
             }
         })
+        let all = ArrayList<ParseProblem>()
+        for (problem in sorted) {
+            if (let Some(previous) <- all.last && !(previous.begin < problem.begin) && !(previous.end < problem.end)) {
+                continue
+            }
+            all.add(problem)
+        }
         all.add(all: lexical)
         all
     }
