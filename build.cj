@@ -451,8 +451,6 @@ func nativeUnits(): Array<NativeUnit> {
             ["alpn.c", "ciphers.c", "dhparam.c", "errors.c", "hostname.c", "provider.c", "provider_asymcipher.c",
                 "provider_helper.c", "provider_keymgt.c", "provider_signature.c", "sessions.c", "tls-impl.c",
                 "tls_bio.c", "tls_keys_certs.c", "versions.c"], openssl: true),
-        NativeUnit("stdx.syntaxFFI", Hosted, "src/stdx/syntax/native",
-            ["AstApi.cpp", "ExprWriter.cpp", "NodeWriter.cpp", "ParserSyntax.cpp", "ParserSyntaxImpl.cpp"]),
         NativeUnit("stdx.crypto.digestFFI", Wasm, "src/stdx/crypto/digest/native", ["digest_wasm.c"]),
         NativeUnit("stdx.crypto.cryptoFFI", Wasm, "src/stdx/crypto/crypto/native", ["crypto_wasm.c"]),
         NativeUnit("stdx.net.httpFFI", Wasip2, "src/wasip2/net/http", ["http.c"]),
@@ -655,13 +653,6 @@ class NativeBuild {
                 members.add(all: compileZlib(zlib))
             } else if (target == "wasm32-js" && unit.library.startsWith("stdx.crypto.")) {
                 extra.add(all: ["--target=wasm32-unknown-unknown", "-ffreestanding"])
-            } else if (unit.library == "stdx.syntaxFFI") {
-                let generated = objects + "/include"
-                ensureDirectory(generated + "/flatbuffers")
-                let flatc = sdkHome() + "/third_party/flatbuffers/bin/flatc" + HOST_EXE
-                runChecked(flatc, ["--no-warnings", "-c", "-o", generated + "/flatbuffers",
-                    "schema/StdxSyntaxFormat.fbs"])
-                extra.add(all: ["-I" + generated, "-I${sdkHome()}/third_party/flatbuffers/include"])
             }
             for (source in unit.sources) {
                 let object = "${directory}/${source}.o"
@@ -719,7 +710,7 @@ class Staging {
     }
 
     // Applications link only the archives of the packages they import, so each package archive
-    // carries the native objects it calls. stdx.chir and stdx.syntax also carry a private
+    // carries the native objects it calls. stdx.chir also carries a private
     // flatbuffers build.
     private func nativeArchives(name: String): Array<String> {
         match (name) {
@@ -733,7 +724,6 @@ class Staging {
             case "libstdx.encoding.json.a" => ["libstdx.encoding.jsonFFI.a"]
             case "libstdx.encoding.json.stream.a" => ["libstdx.encoding.jsonFFI.a", "libstdx.encoding.json.streamFFI.a"]
             case "libstdx.fuzz.a" => ["libstdx.fuzzFFI.a"]
-            case "libstdx.syntax.a" => ["libstdx.syntaxFFI.a"]
             case _ => []
         }
     }
@@ -741,7 +731,7 @@ class Staging {
     private func stagePackageArchive(name: String, directory: String, inputs: HashMap<String, String>): Unit {
         copyInto("${compiled}/${name}", directory)
         let additions = ArrayList<String>()
-        if (name == "libstdx.chir.a" || name == "libstdx.syntax.a") {
+        if (name == "libstdx.chir.a") {
             additions.add(flatbuffersDir(call.target) + "/libflatbuffers.a")
         }
         for (archive in nativeArchives(name)) {
@@ -842,8 +832,7 @@ class Staging {
         } else {
             arguments.add("-ldl")
         }
-        let driver = if (name == "stdx.syntax") { tools.cxx } else { tools.cc }
-        let (code, _, error) = executeWithOutput(driver, arguments.toArray())
+        let (code, _, error) = executeWithOutput(tools.cc, arguments.toArray())
         return (code, String.fromUtf8(error))
     }
 
@@ -913,7 +902,7 @@ class Staging {
                 required.add(file)
                 required.add(strong[archive])
             }
-            if (packages.contains("stdx.chir") || packages.contains("stdx.syntax")) {
+            if (packages.contains("stdx.chir")) {
                 required.add(flatbuffersDir(call.target) + "/libflatbuffers.a")
             }
             for (file in required) {
@@ -943,7 +932,6 @@ class Staging {
             for (file in shared) {
                 copyInto(file, dynamicDir)
             }
-            copyInto(native + "/static/libstdx.syntaxFFI.a", dynamicDir)
             linkPackages(packages, dynamicDir)
             buildAspectPlugins(staticDir, strongDir, dynamicDir)
         }
@@ -1024,7 +1012,6 @@ func printDirectives(call: Invocation, units: Array<NativeUnit>): Unit {
     println("cjpm::rerun-if-changed=build/cfg")
     println("cjpm::rerun-if-changed=src")
     println("cjpm::rerun-if-changed=${PACKAGE_ROOT}")
-    println("cjpm::rerun-if-changed=schema/StdxSyntaxFormat.fbs")
     for (name in ["STDX_TARGET", "STDX_CC", "STDX_CXX", "STDX_AR", "STDX_SYSROOT", "CC", "CXX", "OPENSSL_INCLUDE_DIR",
         "OPENSSL_ROOT_DIR", "STDX_ZLIB_SOURCE_DIR", "CANGJIE_HOME", "STDX_NATIVE_ONLY", "STDX_DARWIN_LD",
         "STDX_DARWIN_RT", "CJPM_SDK_ROOT", "CJPM_CJC", "CJPM_AR", "AR", "CJCJ_WASI_SYSROOT"]) {
@@ -1061,11 +1048,6 @@ func printDirectives(call: Invocation, units: Array<NativeUnit>): Unit {
         println("cjpm::link-lib=dylib=crypt32")
         println("cjpm::link-lib=dylib=ws2_32")
     }
-    // Unlike the SDK shared library, the syntax test links AstApi.cpp without the C++ driver.
-    if (call.target.endsWith("linux-gnu") && isTestCommand()) {
-        println("cjpm::link-lib=dylib=stdc++")
-        println("cjpm::link-lib=dylib=gcc_s")
-    }
 }
 
 func preBuild(): Int64 {
@@ -1100,7 +1082,7 @@ func postBuild(): Int64 {
 
 func preClean(): Int64 {
     cleanPackages()
-    for (path in [NATIVE_ROOT, "build-script-cache/flatbuffers-private", "src/stdx/syntax/StdxSyntaxFormat_generated.cj",
+    for (path in [NATIVE_ROOT, "build-script-cache/flatbuffers-private",
         "src/stdx/chir/StdxChirFormat_generated.cj"]) {
         if (exists(path)) {
             remove(path, recursive: true)
@@ -1143,11 +1125,10 @@ func generateFlatbuffersCjSources(): Int64 {
     let hasPackageOpt = String.fromUtf8(helpOut).contains("--cangjie-package") ||
         String.fromUtf8(helpErr).contains("--cangjie-package")
 
-    // Local schema for stdx.syntax; chir schema is shipped with the compiler SDK.
+    // The chir schema is shipped with the compiler SDK.
     // Pass --cangjie-package when flatc supports it; older patched flatc binaries
-    // map CHIRFormat/SyntaxFormat namespaces to stdx.chir/stdx.syntax directly.
+    // map the CHIRFormat namespace to stdx.chir directly.
     let jobs: Array<(String, String, String)> = [
-        ("schema/StdxSyntaxFormat.fbs", "${PACKAGE_ROOT}/syntax", "stdx.syntax"),
         (home + "/schema/StdxChirFormat.fbs", "${PACKAGE_ROOT}/chir", "stdx.chir")
     ]
     for ((schema, outDir, packageName) in jobs) {
