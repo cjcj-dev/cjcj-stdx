@@ -247,8 +247,8 @@ public class MacroExpandExpr <: Expr {
      */
     public init(calleeMacro: Expr, macroAttrs: Tokens, macroInputs: MacroExpandInput, comments!: Array<Comment> = []) {
         super(
-            unsafe { SyntaxNodeImplCreator.createMacroExpandExprImpl(calleeMacro, macroAttrs, macroInputs,
-                comments: comments) })
+            SyntaxNodeImplCreator.createMacroExpandExprImpl(calleeMacro, macroAttrs, macroInputs,
+                comments: comments))
         let startPos = DEFAULT_START_POS
         let redNode = translateRoot<MacroExpandExpr>(nodeImpl, startPos)
         this.startPos = startPos

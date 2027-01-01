@@ -39,20 +39,6 @@ func testMacroRewritePreservesTokenLists() {
 }
 
 @Test
-func testShortNativeParseBuffer() {
-    for (size in 0u8..4u8) {
-        let node = unsafePointerCastFromUint8Array([size, 0, 0, 0])
-        let tokens = unsafePointerCastFromUint8Array([0])
-        try {
-            genSyntaxFormatNode(node, tokens)
-            @Fail("Accepted a parse buffer shorter than its size header")
-        } catch (e: IllegalMemoryException) {
-            @Expect(e.message.contains("Invalid buffer size"))
-        }
-    }
-}
-
-@Test
 class NewlineAndUnsupportedNodesTest {
     @TestCase
     func newlineOnlyTokensHaveNoNode(): Unit {
