@@ -12,7 +12,7 @@ import std.collection.*
 
 extend SyntaxParser {
     /* Types */
-    /* A type and the '@local!' qualifier it may carry. Like the one after a call, it has no node of its own. */
+    /* A type and the '@local!' or '@local?' qualifier it may carry. Like the one after a call, it has no node of its own. */
     func parseType(allowThis!: Bool = false): ParsedType {
         let result = parseUnqualifiedType(allowThis)
         if (skipLocality()) {
@@ -22,7 +22,8 @@ extend SyntaxParser {
     }
 
     func skipLocality(): Bool {
-        if (!see(TK_AT) || ahead(1).value != "local" || ahead(2).kind != TK_NOT) {
+        let mark = ahead(2).kind
+        if (!see(TK_AT) || ahead(1).value != "local" || (mark != TK_NOT && mark != TK_QUEST)) {
             return false
         }
         advance()

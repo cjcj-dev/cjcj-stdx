@@ -79,10 +79,16 @@ func layoutTokens(tokens: Tokens): String {
     text.toString()
 }
 
+func macroTokenLexer(text: String, begin: ParsePosition, sink: DiagnosticSink): SourceLexer {
+    let lexer = SourceLexer(text, begin, sink)
+    lexer.reservesExclave = false
+    lexer
+}
+
 /* Converts macro tokens to parser tokens, either keeping their positions or laying them out afresh. */
 func lexTokens(tokens: Tokens, refreshPos: Bool, sink: DiagnosticSink): ArrayList<ParsedToken> {
     if (refreshPos) {
-        return SourceLexer(layoutTokens(tokens), ParsePosition(1, 1), sink).tokenize()
+        return macroTokenLexer(layoutTokens(tokens), ParsePosition(1, 1), sink).tokenize()
     }
     let result = ArrayList<ParsedToken>()
     var end = ParsePosition(1, 1)
@@ -95,7 +101,7 @@ func lexTokens(tokens: Tokens, refreshPos: Bool, sink: DiagnosticSink): ArrayLis
                 result.add(ParsedToken(TK_PACKAGE_IDENTIFIER, token.value, begin, begin.shift(token.value.size)))
             case END => ()
             case _ =>
-                for (item in SourceLexer(renderToken(token), begin, sink).tokenize() where item.kind != TK_END) {
+                for (item in macroTokenLexer(renderToken(token), begin, sink).tokenize() where item.kind != TK_END) {
                     result.add(item)
                 }
         }

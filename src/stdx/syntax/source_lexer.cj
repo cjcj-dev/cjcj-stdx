@@ -77,6 +77,8 @@ class ParsedToken {
 
 // Converts source text to tokens. Newlines and comments are kept as tokens so that the parser can restore all trivia.
 class SourceLexer {
+    /* Macro tokens carry 'exclave' as an identifier, so text made from them must not turn it into a keyword. */
+    var reservesExclave = true
     private let bytes: Array<UInt8>
     private let lineStarts = ArrayList<Int64>()
     private var at = 0
@@ -277,6 +279,9 @@ class SourceLexer {
                 let token = make(TK_IDENTIFIER, begin)
                 if (ch < 0x80) {
                     token.kind = lookupKeyword(token.value)
+                    if (token.kind == TK_EXCLAVE && !reservesExclave) {
+                        token.kind = TK_IDENTIFIER
+                    }
                 }
                 return token
             }

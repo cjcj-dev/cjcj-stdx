@@ -66,6 +66,16 @@ class ParserDiagnosticsTest {
         @ExpectThrows[UnsupportedException](Parser.parseText("func g() { exclave { 1 } }\n"))
     }
 
+    /* The lexer behind Tokens knows no such keyword and hands it out as an identifier. */
+    @TestCase
+    func exclaveTokenIsAnIdentifier(): Unit {
+        for (refreshPos in [true, false]) {
+            let (node, diagnostics) = Parser.parseTokens(cangjieLex("exclave(1)"), refreshPos)
+            @Expect(describe(diagnostics), Array<String>())
+            @Expect(node.isSome())
+        }
+    }
+
     @TestCase
     func exclaveModifiesDeclarationsInBodies(): Unit {
         for (text in ["func g() { exclave func h() {} }\n", "class A { exclave func f() {} }\n"]) {
@@ -79,10 +89,12 @@ class ParserDiagnosticsTest {
     }
 
     @TestCase
-    func localityQualifierMayFollowCall(): Unit {
-        let (node, diagnostics) = Parser.parseText("func f() { let x = g(1) @local! }\n")
-        @Expect(node.isSome())
-        @Expect(diagnostics.size, 0)
+    func localityQualifierMayFollowCallOrType(): Unit {
+        for (text in ["func f() { let x = g(1) @local! }\n", "func f(x: Int64 @local?) {}\n"]) {
+            let (node, diagnostics) = Parser.parseText(text)
+            @Expect(node.isSome())
+            @Expect(diagnostics.size, 0)
+        }
     }
 
     @TestCase
