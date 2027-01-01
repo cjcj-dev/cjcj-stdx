@@ -98,6 +98,10 @@ func compilerPath(): String {
 
 func darwinLinkOptions(arguments: ArrayList<String>): Unit {
     if (let Some(ld) <- env(["STDX_DARWIN_LD"])) {
+        // Clang's Darwin driver only emits -platform_version for ld64.lld when -fuse-ld=lld is set.
+        if (Path(ld).fileName.toAsciiLower().contains("lld")) {
+            arguments.add("-fuse-ld=lld")
+        }
         arguments.add("--ld-path=" + ld)
     }
     if (let Some(rt) <- env(["STDX_DARWIN_RT"])) {

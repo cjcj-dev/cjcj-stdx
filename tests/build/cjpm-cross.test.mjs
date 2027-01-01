@@ -108,7 +108,10 @@ else if (args.includes('--package')) {
     assert.equal(args.includes('-Wl,-undefined,dynamic_lookup'), fuzz);
     assert.equal(args.includes('-lstdx.fuzzFFI'), fuzz);
     assert.ok(!args.some(a => /syntaxFFI|flatbuffers/.test(a)));
-    assert.ok(args.includes('--ld-path=' + env.STDX_DARWIN_LD));
+    const fuseLd = args.indexOf('-fuse-ld=lld');
+    const ldPath = args.indexOf('--ld-path=' + env.STDX_DARWIN_LD);
+    assert.ok(fuseLd >= 0, 'expected -fuse-ld=lld for lld Darwin linker');
+    assert.ok(ldPath > fuseLd, 'expected -fuse-ld=lld before --ld-path');
     assert.equal(args.filter(a => a === env.STDX_DARWIN_RT).length, 1);
     assert.ok(!args.some(a => /clang_rt[-.]builtins/.test(a)));
   }
@@ -137,4 +140,158 @@ else if (args.includes('--package')) {
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /missing required FFI: .*static-strong/);
   assert.equal(membersOf('fuzz'), 'guest.o');
+});
+
+test('darwin cross-link emits -fuse-ld=lld before --ld-path for lld linkers', {
+  skip: process.platform !== 'linux' || !sdk,
+}, t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'stdx-darwin-lld-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const hook = path.join(cwd, 'hook');
+  execFileSync(path.join(sdk, 'bin/cjc'), [source, '-o', hook], { cwd });
+
+  function put(file, data = '', mode = 0o644) {
+    const dest = path.join(cwd, file);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, data, { mode });
+    return dest;
+  }
+
+  fs.mkdirSync(path.join(cwd, 'src'), { recursive: true });
+  const opensslDir = path.join(cwd, 'openssl/include');
+  put('openssl/include/openssl/opensslv.h', '#define OPENSSL_VERSION_MAJOR 3\n');
+  const zlibDir = path.join(cwd, 'zlib');
+  const zlibFiles = ['zlib.h', 'zconf.h', ...['adler32', 'compress', 'crc32', 'deflate', 'gzclose', 'gzlib',
+    'gzread', 'gzwrite', 'infback', 'inffast', 'inflate', 'inftrees', 'trees', 'uncompr', 'zutil'].map(n => `${n}.c`)];
+  for (const name of zlibFiles) put(`zlib/${name}`, '');
+
+  const fakeLld = put('bin/ld64.lld-19', '#!/bin/sh\nexit 0\n', 0o755);
+  const fakeNonLld = put('lld-tools/bin/ld', '#!/bin/sh\nexit 0\n', 0o755);
+  const fakeRt = put('libclang_rt.osx.a', '!<arch>\n');
+  const fakeSysroot = path.join(cwd, 'MacOSX.sdk');
+  fs.mkdirSync(fakeSysroot, { recursive: true });
+
+  const recorder = put('recorder', `#!${process.execPath}
+const fs = require('node:fs');
+const path = require('node:path');
+const args = process.argv.slice(2);
+if (args[0] === '--version') {
+  console.log('clang');
+} else if (args.includes('-E')) {
+  console.log('#define OPENSSL_VERSION_MAJOR 3');
+} else if (args.includes('--package')) {
+  const out = args[args.indexOf('-o') + 1];
+  fs.writeFileSync(out.replace(/libstdx\\.(.*)\\.(dylib|so)$/, 'stdx.aspect_cj.plugins.$1.cjo'), 'plugin');
+} else if (args.includes('-c')) {
+  const out = args[args.indexOf('-o') + 1];
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, '');
+} else if (args.includes('-shared')) {
+  const out = args[args.indexOf('-o') + 1];
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, '');
+  fs.appendFileSync('links', JSON.stringify(args) + '\\n');
+} else if (args[0] === 'rcs') {
+  fs.mkdirSync(path.dirname(args[1]), { recursive: true });
+  fs.writeFileSync(args[1], '!<arch>\\n');
+}
+`, 0o755);
+
+  const clangDriver = ['clang-19', 'clang-18', 'clang'].find(
+    bin => spawnSync(bin, ['--version'], { stdio: 'ignore' }).status === 0,
+  );
+  const llvmAr = path.join(sdk, 'third_party/llvm/bin/llvm-ar');
+  const archive = '!<arch>\n';
+  const linksFile = path.join(cwd, 'links');
+  const clearLinks = () => fs.rmSync(linksFile, { force: true });
+  const readLinks = () => fs.readFileSync(linksFile, 'utf8').trim().split('\n').map(JSON.parse);
+
+  const baseEnv = {
+    ...process.env,
+    STDX_CC: recorder,
+    STDX_CXX: recorder,
+    CJPM_CJC: recorder,
+    CJPM_SDK_ROOT: cwd,
+    STDX_TARGET_DIR: 'out',
+    STDX_SYSROOT: fakeSysroot,
+    STDX_DARWIN_RT: fakeRt,
+    OPENSSL_INCLUDE_DIR: opensslDir,
+    STDX_ZLIB_SOURCE_DIR: zlibDir,
+  };
+
+  for (const [target, tuple, arch] of [
+    ['aarch64-apple-darwin', 'darwin_aarch64_cjnative', 'arm64'],
+    ['x86_64-apple-darwin', 'darwin_x86_64_cjnative', 'x86_64'],
+  ]) {
+    const preEnv = { ...baseEnv, STDX_TARGET: target, STDX_AR: recorder, STDX_NATIVE_ONLY: '1', STDX_DARWIN_LD: fakeLld };
+    clearLinks();
+    execFileSync(hook, ['pre-build'], { cwd, env: preEnv });
+    const sharedLinks = readLinks();
+    assert.equal(sharedLinks.length, 4);
+    for (const args of sharedLinks) {
+      const fuseLd = args.indexOf('-fuse-ld=lld');
+      const ldPath = args.indexOf('--ld-path=' + fakeLld);
+      assert.ok(fuseLd >= 0, `${target} pre-build missing -fuse-ld=lld`);
+      assert.ok(ldPath > fuseLd, `${target} pre-build must emit -fuse-ld=lld before --ld-path`);
+    }
+
+    put(`runtime/lib/${tuple}/libcangjie-runtime.dylib`);
+    put(`out/${target}/release/stdx/libstdx.syntax.a`, archive);
+    const postEnv = { ...baseEnv, STDX_TARGET: target, STDX_AR: llvmAr, STDX_NATIVE_ONLY: '0', STDX_DARWIN_LD: fakeLld };
+    clearLinks();
+    execFileSync(hook, ['post-build'], { cwd, env: postEnv });
+    const pkgLinks = readLinks();
+    assert.equal(pkgLinks.length, 1);
+    {
+      const args = pkgLinks[0];
+      const fuseLd = args.indexOf('-fuse-ld=lld');
+      const ldPath = args.indexOf('--ld-path=' + fakeLld);
+      assert.ok(fuseLd >= 0, `${target} post-build missing -fuse-ld=lld`);
+      assert.ok(ldPath > fuseLd, `${target} post-build must emit -fuse-ld=lld before --ld-path`);
+    }
+
+    if (clangDriver) {
+      for (const [phase, args] of [['linkShared', sharedLinks[0]], ['linkPackage', pkgLinks[0]]]) {
+        const probe = spawnSync(clangDriver, ['-###', ...args], {
+          cwd,
+          env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: '12.0' },
+          encoding: 'utf8',
+        });
+        assert.equal(probe.status, 0, `${target} ${phase} clang -### failed: ${probe.stderr}`);
+        assert.match(probe.stderr, new RegExp(`"${fakeLld.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`));
+        assert.match(probe.stderr, new RegExp(`"-arch" "${arch}"`));
+        assert.match(probe.stderr, /"-platform_version" "macos" "12\.0\.0" "12\.0\.0"/);
+        assert.doesNotMatch(probe.stderr, /"-macosx_version_min"/);
+      }
+    }
+  }
+
+  // Non-lld Darwin linker (even under a directory containing "lld"): keep --ld-path without -fuse-ld=lld.
+  clearLinks();
+  execFileSync(hook, ['pre-build'], {
+    cwd,
+    env: { ...baseEnv, STDX_TARGET: 'aarch64-apple-darwin', STDX_AR: recorder, STDX_NATIVE_ONLY: '1', STDX_DARWIN_LD: fakeNonLld },
+  });
+  for (const args of readLinks()) {
+    assert.ok(args.includes('--ld-path=' + fakeNonLld));
+    assert.ok(!args.includes('-fuse-ld=lld'));
+  }
+  clearLinks();
+  execFileSync(hook, ['post-build'], {
+    cwd,
+    env: { ...baseEnv, STDX_TARGET: 'aarch64-apple-darwin', STDX_AR: llvmAr, STDX_NATIVE_ONLY: '0', STDX_DARWIN_LD: fakeNonLld },
+  });
+  for (const args of readLinks()) {
+    assert.ok(args.includes('--ld-path=' + fakeNonLld));
+    assert.ok(!args.includes('-fuse-ld=lld'));
+  }
+
+  // Unset STDX_DARWIN_LD: neither flag is emitted.
+  const noLdEnv = { ...baseEnv, STDX_TARGET: 'aarch64-apple-darwin', STDX_AR: recorder, STDX_NATIVE_ONLY: '1' };
+  delete noLdEnv.STDX_DARWIN_LD;
+  clearLinks();
+  execFileSync(hook, ['pre-build'], { cwd, env: noLdEnv });
+  for (const args of readLinks()) {
+    assert.ok(!args.some(a => a === '-fuse-ld=lld' || a.startsWith('--ld-path=')));
+  }
 });
