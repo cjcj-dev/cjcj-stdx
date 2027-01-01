@@ -952,7 +952,13 @@ func copyPackage(pkg: String, target: String): Unit {
     let dest = "${PACKAGE_ROOT}/${pkg}"
     var found = false
     for (file in listFiles(source)) {
-        if (!file.endsWith(".cj") || (target == "wasm32-js" && file == "tar_gzip.cj")) {
+        if (!file.endsWith(".cj")) {
+            continue
+        }
+        if (target == "wasm32-js" && (file == "tar_gzip.cj" || (pkg == "syntax" && file == "parser_fs.cj"))) {
+            continue
+        }
+        if (target != "wasm32-js" && pkg == "syntax" && file == "parser_fs_wasmjs.cj") {
             continue
         }
         if (!found) {
@@ -981,7 +987,7 @@ func preparePackages(target: String): Unit {
     let packages = ArrayList<String>(["", "actors", "compress", "compress/zlib", "crypto", "crypto/common",
         "crypto/crypto", "crypto/digest", "effect", "encoding", "encoding/base64", "encoding/hex", "encoding/json",
         "encoding/json/stream", "encoding/url", "log", "logger", "serialization", "serialization/serialization",
-        "string_intern", "unittest"])
+        "string_intern", "syntax", "unittest"])
     if (target != "wasm32-js") {
         packages.add(all: ["compress/tar", "unittest/data"])
     }

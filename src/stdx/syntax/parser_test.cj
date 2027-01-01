@@ -8,7 +8,7 @@
 
 package stdx.syntax
 
-import std.ast.{Token, TokenKind, Tokens}
+import std.ast.{cangjieLex, Token, TokenKind, Tokens}
 import std.unittest.*
 import std.unittest.testmacro.*
 
@@ -63,5 +63,42 @@ class NewlineAndUnsupportedNodesTest {
             Token(TokenKind.RPAREN)
         ])
         @ExpectThrows[UnsupportedException](Parser.parseTokens(tokens, true))
+    }
+}
+
+@Test
+class PublicParseApisTest {
+    @TestCase
+    func parseTextBuildsFuncDeclAndModifierEquatable(): Unit {
+        let src = "public static func add(a: Int64, b: Int64): Int64 { a + b }"
+        let result = parseText(src)
+        @Expect(result.diags.size, 0)
+        let decl = (result.node.getOrThrow() as FuncDecl).getOrThrow()
+        @Expect(decl.name, "add")
+        @Expect(decl.toString(), src)
+        @Expect(decl.modifiers.size, 2)
+        @Expect(decl.modifiers[0].kind == ModifierKind.Public, true)
+        @Expect(decl.modifiers[0].kind != ModifierKind.Static, true)
+        @Expect(decl.modifiers[1].kind == ModifierKind.Static, true)
+        @Expect(decl.modifiers[1].kind != ModifierKind.Private, true)
+        @Expect(decl.nodeImpl.kind == SyntaxNodeKind.FuncDecl, true)
+        @Expect(decl.nodeImpl.kind != SyntaxNodeKind.ClassDecl, true)
+    }
+
+    @TestCase
+    func parseTextRejectsMultipleTopLevelNodes(): Unit {
+        @ExpectThrows[UnsupportedException](parseText("let a = 1\nlet b = 2"))
+    }
+
+    @TestCase
+    func parseTokensBuildsBinaryExprAndRejectsEmpty(): Unit {
+        let tokens = cangjieLex("a + b")
+        for (refreshPos in [true, false]) {
+            let result = parseTokens(tokens, refreshPos: refreshPos)
+            @Expect(result.diags.size, 0)
+            let expr = (result.node.getOrThrow() as BinaryExpr).getOrThrow()
+            @Expect(expr.toString(), "a + b")
+        }
+        @ExpectThrows[IllegalArgumentException](parseTokens(Tokens()))
     }
 }

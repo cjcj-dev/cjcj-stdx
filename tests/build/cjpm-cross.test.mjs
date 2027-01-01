@@ -295,3 +295,74 @@ if (args[0] === '--version') {
     assert.ok(!args.some(a => a === '-fuse-ld=lld' || a.startsWith('--ld-path=')));
   }
 });
+
+test('preparePackages includes syntax on all wasm targets and swaps parser_fs for wasm32-js', {
+  skip: process.platform !== 'linux' || !sdk,
+}, t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'stdx-wasm-syntax-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const hook = path.join(cwd, 'hook');
+  execFileSync(path.join(sdk, 'bin/cjc'), [source, '-o', hook], { cwd });
+
+  const repoSrc = fileURLToPath(new URL('../../src', import.meta.url));
+  fs.cpSync(repoSrc, path.join(cwd, 'src'), { recursive: true });
+  fs.mkdirSync(path.join(cwd, 'build/packages'), { recursive: true });
+  fs.writeFileSync(path.join(cwd, 'build/packages/.gitignore'), '*\n!.gitignore\n');
+
+  const opensslDir = path.join(cwd, 'openssl/include');
+  fs.mkdirSync(path.join(opensslDir, 'openssl'), { recursive: true });
+  fs.writeFileSync(path.join(opensslDir, 'openssl/opensslv.h'), '#define OPENSSL_VERSION_MAJOR 3\n');
+  const zlibDir = path.join(cwd, 'zlib');
+  fs.mkdirSync(zlibDir, { recursive: true });
+  const zlibFiles = ['zlib.h', 'zconf.h', ...['adler32', 'compress', 'crc32', 'deflate', 'gzclose', 'gzlib',
+    'gzread', 'gzwrite', 'infback', 'inffast', 'inflate', 'inftrees', 'trees', 'uncompr', 'zutil'].map(n => `${n}.c`)];
+  for (const name of zlibFiles) fs.writeFileSync(path.join(zlibDir, name), '');
+
+  const recorder = path.join(cwd, 'recorder');
+  fs.writeFileSync(recorder, `#!${process.execPath}
+const fs = require('node:fs');
+const path = require('node:path');
+const args = process.argv.slice(2);
+if (args[0] === '--version') {
+  console.log('clang');
+} else if (args.includes('-E')) {
+  console.log('#define OPENSSL_VERSION_MAJOR 3');
+} else if (args.includes('-c') || args.includes('-shared')) {
+  const out = args[args.indexOf('-o') + 1];
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, '');
+} else if (args[0] === 'rcs') {
+  fs.mkdirSync(path.dirname(args[1]), { recursive: true });
+  fs.writeFileSync(args[1], '!<arch>\\n');
+}
+`, { mode: 0o755 });
+
+  const baseEnv = {
+    ...process.env,
+    STDX_CC: recorder,
+    STDX_CXX: recorder,
+    STDX_AR: recorder,
+    STDX_NATIVE_ONLY: '0',
+    OPENSSL_INCLUDE_DIR: opensslDir,
+    STDX_ZLIB_SOURCE_DIR: zlibDir,
+  };
+
+  const syntaxDir = path.join(cwd, 'build/packages/syntax');
+  for (const target of ['wasm32-wasi', 'wasm32-wasip2', 'wasm32-wasip3', 'x86_64-unknown-linux-gnu']) {
+    execFileSync(hook, ['pre-build'], { cwd, env: { ...baseEnv, STDX_TARGET: target } });
+    assert.ok(fs.existsSync(syntaxDir), `${target} must stage build/packages/syntax`);
+    const files = fs.readdirSync(syntaxDir);
+    assert.ok(files.includes('parser.cj'), `${target} missing parser.cj`);
+    assert.ok(files.includes('parser_fs.cj'), `${target} missing parser_fs.cj`);
+    assert.ok(!files.includes('parser_fs_wasmjs.cj'), `${target} must exclude parser_fs_wasmjs.cj`);
+  }
+
+  execFileSync(hook, ['pre-build'], { cwd, env: { ...baseEnv, STDX_TARGET: 'wasm32-js' } });
+  assert.ok(fs.existsSync(syntaxDir), 'wasm32-js must stage build/packages/syntax');
+  const jsFiles = fs.readdirSync(syntaxDir);
+  assert.ok(jsFiles.includes('parser.cj'), 'wasm32-js missing parser.cj');
+  assert.ok(jsFiles.includes('parser_fs_wasmjs.cj'), 'wasm32-js missing parser_fs_wasmjs.cj');
+  assert.ok(!jsFiles.includes('parser_fs.cj'), 'wasm32-js must exclude parser_fs.cj');
+  assert.ok(!fs.existsSync(path.join(cwd, 'build/packages/compress/tar_gzip.cj')),
+    'wasm32-js must still exclude tar_gzip.cj');
+});

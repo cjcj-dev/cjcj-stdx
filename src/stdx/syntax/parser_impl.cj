@@ -10,17 +10,12 @@ package stdx.syntax
 
 public import std.ast.{Tokens, Token, TokenKind}
 import std.collection.*
-import std.fs.*
 
 class ParserImpl {
     ParserImpl(private let filePath: String) {}
 
     func parseFile(): (?SyntaxNodeImpl, Array<Diagnostic>) {
-        let text = try {
-            String.fromUtf8(File.readFrom(filePath))
-        } catch (_: Exception) {
-            throw IllegalArgumentException("Failed to parse file.")
-        }
+        let text = readSourceFileText(filePath)
         let sink = DiagnosticSink()
         let parser = SyntaxParser.ofText(text, ParsePosition(1, 1), sink)
         let file = parser.parseSourceFile()

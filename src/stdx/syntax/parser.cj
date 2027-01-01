@@ -9,8 +9,6 @@
 package stdx.syntax
 
 import std.collection.ArrayList
-import std.fs.*
-import std.sort.*
 
 class Parser {
     private let impl: ParserImpl
@@ -22,20 +20,8 @@ class Parser {
     }
 
     static func parseFile(filePath: String): (?SourceFile, Array<Diagnostic>) {
-        let fileInfo = try {
-            let path = canonicalize(filePath)
-            FileInfo(path)
-        } catch (e: Exception) {
-            throw IllegalArgumentException("Failed to read file '${filePath}'.")
-        }
-        if (fileInfo.path.extensionName != "cj") {
-            throw IllegalArgumentException("Invalid file extension: expected 'cj', got '${fileInfo.path.extensionName}'.")
-        } else if (!fileInfo.canRead()) {
-            throw IllegalArgumentException("The file '${fileInfo.path}' is not readable.")
-        } else if (!fileInfo.isRegular()) {
-            throw IllegalArgumentException("Invalid path: '${fileInfo.path}' is not a regular file.")
-        }
-        let (node, diags) = Parser(fileInfo.path.toString()).parse()
+        let resolvedPath = resolveSourceFilePath(filePath)
+        let (node, diags) = Parser(resolvedPath).parse()
         let file: ?SourceFile = if (let Some(root) <- node) {
             root as SourceFile
         } else {
@@ -70,26 +56,15 @@ class Parser {
         let diagsList = ArrayList<Diagnostic>()
         var parseFailed = false
         var pkg: ?Package = None
-        let fileInfos = try {
-            var fileInfos = Directory.readFrom(dirPath)
-            let comparator = {l: FileInfo, r: FileInfo => l.name.compare(r.name)}
-            sort(fileInfos, by: comparator)
-            fileInfos
-        } catch (e: Exception) {
-            throw IllegalArgumentException("Failed to read directory '${dirPath}'.")
-        }
-        for (fileInfo in fileInfos) {
-            if (fileInfo.path.extensionName != "cj") {
-                continue
-            }
-            var (file, diags) = parseFile(fileInfo.path.toString())
+        for (filePath in listPackageSourceFiles(dirPath)) {
+            var (file, diags) = parseFile(filePath)
             diagsList.add(all: diags)
             if (parseFailed) {
                 continue
             }
             if (let Some(f) <- file) {
                 fileList.add(f)
-                fileImpls.add((f.nodeImpl, fileInfo.path.toString()))
+                fileImpls.add((f.nodeImpl, filePath))
             } else {
                 parseFailed = true
             }

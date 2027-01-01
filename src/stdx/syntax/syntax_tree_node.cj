@@ -9,7 +9,6 @@
 package stdx.syntax
 
 import std.collection.ArrayList
-import std.deriving.*
 import std.ast.ToTokens
 
 extend Token {
@@ -1044,7 +1043,6 @@ public class GenericConstraints <: SyntaxTreeNode {
 /**
  * @brief Enumeration representing different modifier kinds.
  */
-@Derive[Equatable]
 public enum ModifierKind {
     | Abstract
     | Internal
@@ -1061,6 +1059,32 @@ public enum ModifierKind {
     | Unsafe
     | Const
     | ...
+}
+
+extend ModifierKind <: Equatable<ModifierKind> {
+    public operator func ==(other: ModifierKind): Bool {
+        match ((this, other)) {
+            case (Abstract, Abstract) => true
+            case (Internal, Internal) => true
+            case (Mut, Mut) => true
+            case (Open, Open) => true
+            case (Operator, Operator) => true
+            case (Override, Override) => true
+            case (Private, Private) => true
+            case (Protected, Protected) => true
+            case (Public, Public) => true
+            case (Redef, Redef) => true
+            case (Sealed, Sealed) => true
+            case (Static, Static) => true
+            case (Unsafe, Unsafe) => true
+            case (Const, Const) => true
+            case _ => false
+        }
+    }
+
+    public operator func !=(other: ModifierKind): Bool {
+        !(this == other)
+    }
 }
 
 /**

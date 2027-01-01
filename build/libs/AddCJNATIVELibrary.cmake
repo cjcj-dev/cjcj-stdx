@@ -668,22 +668,6 @@ else()
     include(LibraryDependencies)
 endif()
 
-# Private flatbuffers package for the local CANGJIE_PATH.
-# SDK std.ast depends on flatbuffers but does not install it; every stdx cjc
-# compile that pulls std.ast (directly or via deriving/macros) needs this .cjo.
-# Not installed for end users (NO_INSTALL_CJO).
-if(NOT CANGJIE_WASM AND NOT CANGJIE_CJPM_BUILD_TYPE)
-    add_cangjie_library(
-        cangjie${BACKEND_TYPE}Flatbuffers
-        NO_SUB_PKG
-        IS_PACKAGE
-        IS_CJNATIVE_BACKEND
-        NO_INSTALL_CJO
-        PACKAGE_NAME "flatbuffers"
-        SOURCE_DIR $ENV{CANGJIE_HOME}/third_party/flatbuffers/cangjie
-        DEPENDS ${FLATBUFFERS_DEPENDENCIES})
-endif()
-
 add_cangjie_library(
     cangjie${BACKEND_TYPE}Stdx
     NO_SUB_PKG
@@ -702,7 +686,6 @@ if(NOT CANGJIE_WASM AND NOT CANGJIE_CJPM_BUILD_TYPE AND NOT CANGJIE_BUILD_WITHOU
     endif()
     # Host CHIR and cross-compiled macOS CHIR both execute this host macro.
     if(STDX_HOST_CLOSURE_ENABLED AND (macos_cross_macro OR NOT CANGJIE_BUILD_WITHOUT_PLUGIN))
-        make_host_cangjie_flatbuffers_archive()
         add_cangjie_macro_library_in_local(
             cangjie${BACKEND_TYPE}ChirToStringMacroHost
             HOST_CLOSURE
