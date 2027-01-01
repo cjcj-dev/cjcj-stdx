@@ -39,7 +39,11 @@ func renderToken(token: Token): String {
         case SINGLE_QUOTED_STRING_LITERAL => "'${text}'"
         case JSTRING_LITERAL => "J\"${text}\""
         case RUNE_LITERAL => "r'${text}'"
-        case RUNE_BYTE_LITERAL => "b'${text}'"
+        case RUNE_BYTE_LITERAL => if (text.startsWith("b'")) {
+            text
+        } else {
+            "b'${text}'"
+        }
         case MULTILINE_STRING => "\"\"\"\n${text}\"\"\""
         case MULTILINE_RAW_STRING =>
             let fence = "#" * Int64(token.delimiterNum)
@@ -87,6 +91,8 @@ func lexTokens(tokens: Tokens, refreshPos: Bool, sink: DiagnosticSink): ArrayLis
         let begin = ParsePosition(token.pos.line, token.pos.column)
         match (token.kind) {
             case ILLEGAL => result.add(ParsedToken(TK_ILLEGAL, token.value, begin, begin.shift(token.value.size)))
+            case PACKAGE_IDENTIFIER =>
+                result.add(ParsedToken(TK_PACKAGE_IDENTIFIER, token.value, begin, begin.shift(token.value.size)))
             case END => ()
             case _ =>
                 for (item in SourceLexer(renderToken(token), begin, sink).tokenize() where item.kind != TK_END) {

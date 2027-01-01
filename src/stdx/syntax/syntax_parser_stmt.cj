@@ -97,6 +97,12 @@ extend SyntaxParser {
             block.begin = position
             return block
         }
+        if (current == TK_EXCLAVE) {
+            advance()
+            let result = ParsedExclaveExpr()
+            result.body = parseBlock("exclave")
+            return span(result, begin)
+        }
         if (current == TK_VARRAY) {
             let result = ParsedArrayExpr()
             result.isValueArray = true
@@ -143,7 +149,7 @@ extend SyntaxParser {
             restore(state)
             parameters.params = []
             if (!arrowOptional) {
-                throw expected("'=>' in lambda expression")
+                let _ = expected("'=>' in lambda expression")
             }
         }
         body.paramList = parameters
@@ -212,7 +218,11 @@ extend SyntaxParser {
                     throw expected("';' or '<NL>'")
                 }
             } catch (_: ParseFailure) {
+                let failed = offset
                 recover(start)
+                if (offset != failed && see(TK_RCURL)) {
+                    let _ = expectedStatement()
+                }
                 skipTerminators()
             }
         }
@@ -230,7 +240,11 @@ extend SyntaxParser {
         if (seeExpression()) {
             return parseExpression()
         }
-        throw report("expected expression or declaration", "expected expression or declaration here")
+        throw expectedStatement()
+    }
+
+    func expectedStatement(): ParseFailure {
+        expected("expression or declaration")
     }
 
     func parseGuardedHead(keyword: String): (ParsedToken, ParsedExpr, ParsedToken) {

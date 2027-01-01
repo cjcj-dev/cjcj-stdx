@@ -540,7 +540,7 @@ extend SyntaxParser {
         try {
             let node: ?ParsedNode = if ((see(TK_AT) && seeMacroCall()) || seePackageHeader()) {
                 None
-            } else if (see(TK_AT_EXCL) || seeDeclaration()) {
+            } else if (see(TK_AT_EXCL) || (seeDeclaration() && !see(TK_EXCLAVE))) {
                 parseDeclaration(DeclScope.Local)
             } else if (seeExpression()) {
                 parseExpression()

@@ -858,6 +858,17 @@ class ParsedThrowExpr <: ParsedExpr {
     }
 }
 
+/* Parsed so that its body is checked; the syntax tree has no node for it. */
+class ParsedExclaveExpr <: ParsedExpr {
+    var body: ?ParsedBlock = None
+
+    public override func forEachChild(visit: (ParsedNode) -> Unit): Unit {
+        if (let Some(child) <- body) {
+            visit(child)
+        }
+    }
+}
+
 class ParsedPerformExpr <: ParsedExpr {
     var expr: ?ParsedExpr = None
 

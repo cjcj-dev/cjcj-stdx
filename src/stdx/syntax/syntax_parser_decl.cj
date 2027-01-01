@@ -59,6 +59,15 @@ extend SyntaxParser {
         see(TK_AT) && isBuiltinAnnotation(ahead(1))
     }
 
+    static func isOverflowAnnotation(name: String): Bool {
+        name == "OverflowThrowing" || name == "OverflowWrapping" || name == "OverflowSaturating"
+    }
+
+    /* Overflow annotations apply to lambda expressions as well as to declarations. */
+    func seeAnnotatedLambda(): Bool {
+        see(TK_AT) && SyntaxParser.isOverflowAnnotation(ahead(1).value) && ahead(2).kind == TK_LCURL
+    }
+
     func seeMacroCall(): Bool {
         see(TK_AT_EXCL) || (see(TK_AT) && SyntaxParser.isNameKind(ahead(1).kind) && !isBuiltinAnnotation(ahead(1)))
     }
@@ -72,6 +81,9 @@ extend SyntaxParser {
     func seeModifier(): Bool {
         let current = kind
         let next = ahead(1).kind
+        if (current == TK_EXCLAVE) {
+            return next != TK_LCURL
+        }
         if (current == TK_UNSAFE || current == TK_FOREIGN) {
             return next != TK_LCURL || current == TK_FOREIGN
         }
@@ -87,7 +99,7 @@ extend SyntaxParser {
     }
 
     func seeDeclaration(): Bool {
-        seeModifier() || isDeclarationKeyword(kind) || seeBuiltinAnnotation() ||
+        seeModifier() || isDeclarationKeyword(kind) || (seeBuiltinAnnotation() && !seeAnnotatedLambda()) ||
             (see(TK_BITNOT) && ahead(1).kind == TK_INIT)
     }
 
@@ -346,7 +358,16 @@ extend SyntaxParser {
         } else if (seeName() && look.value == scope.owner && !scope.owner.isEmpty()) {
             parsePrimaryConstructor()
         } else {
-            throw report("expected declaration", "expected declaration here")
+            for (item in annotations) {
+                let annotation = item.getOrThrow()
+                if (SyntaxParser.isOverflowAnnotation(annotation.identifier)) {
+                    let target = look
+                    sink.error(annotation.begin, annotation.end,
+                        "unexpected annotation '@${annotation.identifier}' on ${target.value}", "unexpected annotation here",
+                        related: RelatedRange(target.pos, target.end, "on ${target.value}"))
+                }
+            }
+            throw expected("declaration")
         }
         result.declBase.annotations = annotations
         result.declBase.modifiers = if (result.declBase.isConst) {
@@ -380,6 +401,7 @@ extend SyntaxParser {
     }
 
     func parseVariable(): ParsedDecl {
+        let start = offset
         let keyword = advance()
         let next = ahead(1).kind
         if (see(TK_WILDCARD) || see(TK_LPAREN) || (seeName() && (next == TK_LPAREN || next == TK_DOT || next == TK_LT))) {
@@ -399,7 +421,10 @@ extend SyntaxParser {
             return span(result, keyword.pos)
         }
         if (!seeName()) {
-            throw expectedAfter("identifier or pattern", "after '${keyword.value}'", keyword, explained: false)
+            let failure = expectedAfter("identifier or pattern", "after '${keyword.value}'", keyword, explained: false)
+            // Without a name the rest of the line says nothing about what follows it.
+            recover(start)
+            throw failure
         }
         let result = named(ParsedVarDecl(), advance())
         result.declBase.keywordPos = keyword.pos
@@ -586,7 +611,12 @@ extend SyntaxParser {
         } else if (seeName()) {
             advance()
         } else {
-            throw expectedAfter("a argument name", "after '(' in parameter list", open)
+            let separator = if (last.kind == TK_COMMA) {
+                last
+            } else {
+                open
+            }
+            throw expectedAfter("a argument name", "after '${separator.value}' in parameter list", separator)
         }
         named(result, name)
         if (see(TK_NOT)) {

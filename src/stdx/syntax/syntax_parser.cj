@@ -172,12 +172,30 @@ class SyntaxParser {
         if (kind == TK_STRING_LITERAL || kind == TK_MULTILINE_STRING || kind == TK_MULTILINE_RAW_STRING) {
             return "'string_literal'"
         }
+        if (kind == TK_PACKAGE_IDENTIFIER) {
+            return "'`${lastSegment(token.value)}`'"
+        }
         "'${token.value}'"
+    }
+
+    /* The part of a backquoted composite name after its last separator. */
+    private static func lastSegment(name: String): String {
+        let text = name.replace("`", "")
+        var begin = 0
+        for (i in 0..text.size where text[i] == b' ' || text[i] == b'.' || text[i] == b'-') {
+            begin = i + 1
+        }
+        text[begin..]
     }
 
     func report(message: String, hint: String): ParseFailure {
         let token = look
-        sink.error(token.pos, token.end, "${message}, found ${describe(token)}", hint)
+        let (begin, end) = if (token.kind == TK_END) {
+            (last.end, last.end)
+        } else {
+            (token.pos, token.end)
+        }
+        sink.error(begin, end, "${message}, found ${describe(token)}", hint)
         ParseFailure()
     }
 

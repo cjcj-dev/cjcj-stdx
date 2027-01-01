@@ -18,8 +18,8 @@ extend SyntaxParser {
             current == TK_TRY || current == TK_THROW || current == TK_PERFORM || current == TK_RESUME ||
             current == TK_RETURN || current == TK_CONTINUE || current == TK_BREAK || current == TK_FOR ||
             current == TK_WHILE || current == TK_DO || current == TK_SPAWN || current == TK_SYNCHRONIZED ||
-            current == TK_THIS || current == TK_SUPER || current == TK_UNSAFE || current == TK_WILDCARD ||
-            current == TK_VARRAY || current == TK_AT || current == TK_AT_EXCL ||
+            current == TK_THIS || current == TK_SUPER || current == TK_UNSAFE || current == TK_EXCLAVE || current == TK_WILDCARD ||
+            current == TK_VARRAY || seeMacroCall() || seeAnnotatedLambda() ||
             (current >= TK_INT8 && current <= TK_UNIT && (ahead(1).kind == TK_LPAREN || ahead(1).kind == TK_DOT))
     }
 
@@ -240,6 +240,9 @@ extend SyntaxParser {
             }
             if (see(TK_LPAREN)) {
                 base = parseCall(base)
+                if (!newlineSkipped && skipLocality()) {
+                    base.end = last.end
+                }
             } else if (see(TK_LSQUARE)) {
                 base = parseSubscript(base)
             } else if (see(TK_LCURL) && acceptsTrailingClosure(base)) {
@@ -280,14 +283,18 @@ extend SyntaxParser {
     func parseMemberAccess(base: ParsedExpr, context!: ExprContext = ExprContext.Plain): ParsedExpr {
         let access = ParsedMemberAccess()
         access.baseExpr = base
-        access.dotPos = advance().pos
+        let dot = advance()
+        access.dotPos = dot.pos
         if (see(TK_INTEGER_LITERAL)) {
             let field = advance()
             access.field = field.value
             access.fieldPos = field.pos
             return span(access, base.begin)
         }
-        let field = expectName("after '.' in qualified name")
+        if (!seeName()) {
+            throw expectedAfter("a member name", "after '.' in qualified name", dot)
+        }
+        let field = advance()
         access.field = field.value
         access.fieldPos = field.pos
         if (let Some((left, arguments, right)) <- parseGenericSuffix(context)) {

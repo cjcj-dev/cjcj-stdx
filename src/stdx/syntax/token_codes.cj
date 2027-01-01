@@ -198,7 +198,7 @@ let TOKEN_TEXTS: Array<String> = [
     "main", "", "", "", "", "", "", "",
     "", "", "", "", "", "", "", "",
     "", "", "", "@!", "common", "specific", "", "",
-    "", "", "", "::", "features", "", ""
+    "", "", "", "::", "features", "exclave", ""
 ]
 
 func tokenPrecedence(kind: UInt16): Int64 {
@@ -301,6 +301,7 @@ func lookupKeyword(text: String): UInt16 {
         case "common" => 156
         case "specific" => 157
         case "features" => 164
+        case "exclave" => 165
         case "true" | "false" => TK_BOOL_LITERAL
         case _ => TK_IDENTIFIER
     }

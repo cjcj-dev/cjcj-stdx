@@ -18,14 +18,19 @@ struct RelatedRange {
 
 class ParseProblem {
     ParseProblem(let isError: Bool, let begin: ParsePosition, let end: ParsePosition, let message: String,
-        let hint: String, let related: ?RelatedRange) {}
+        let hint: String, let related: ?RelatedRange, let note!: String = "") {}
 
     /* The location, followed by an annotated excerpt of the line when the source lines are known. */
     func render(path: String, lines: Array<String>): String {
         let header = " ==> ${path}:${begin.line}:${begin.column}:\n"
+        let footer = if (note.isEmpty()) {
+            "\n"
+        } else {
+            "  # note: ${note}\n\n"
+        }
         let row = Int64(begin.line) - 1
         if (row < 0 || row >= lines.size) {
-            return header + "\n"
+            return header + footer
         }
         let number = begin.line.toString()
         let gutter = " " * (number.size + 1) + "| "
@@ -51,9 +56,14 @@ class ParseProblem {
                 if (!other.text.isEmpty()) {
                     result.append("${gutter}${" " * start}|\n${gutter}${" " * start}${other.text}\n")
                 }
+            case Some(other) where other.begin.line == begin.line && end < other.begin && other.begin < other.end =>
+                let gap = Int64(other.begin.column - end.column)
+                let length = Int64(other.end.column - other.begin.column)
+                result.append(" " * first + "^" * width + " " * gap + "~" * length + " ${other.text}\n")
+                result.append("${gutter}${" " * first}|\n${gutter}${" " * first}${hint}\n")
             case _ => result.append(" " * first + "^" * width + " ${hint}\n")
         }
-        result.append("${gutter}\n\n")
+        result.append("${gutter}\n${footer}")
         result.toString()
     }
 }
@@ -63,8 +73,9 @@ class DiagnosticSink {
     private let lexical = ArrayList<ParseProblem>()
     private let grammatical = ArrayList<ParseProblem>()
 
-    func lexError(begin: ParsePosition, end: ParsePosition, message: String, hint: String): Unit {
-        lexical.add(ParseProblem(true, begin, end, message, hint, None))
+    func lexError(begin: ParsePosition, end: ParsePosition, message: String, hint: String,
+        note!: String = ""): Unit {
+        lexical.add(ParseProblem(true, begin, end, message, hint, None, note: note))
     }
 
     func error(begin: ParsePosition, end: ParsePosition, message: String, hint: String,

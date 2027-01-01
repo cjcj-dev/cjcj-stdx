@@ -164,6 +164,20 @@ class SourceLexer {
         }
     }
 
+    /* The reported range covers the line break that cut the string short. */
+    private func reportUnterminatedLine(begin: Int64, isJava: Bool): Unit {
+        if (success) {
+            let note = if (isJava) {
+                ""
+            } else {
+                "consider using multi-line string if you intended to include '\\n' in string"
+            }
+            sink.lexError(position(begin), position(at).shift(1), "unterminated single-line string",
+                "unterminated single-line string", note: note)
+            success = false
+        }
+    }
+
     private func make(kind: UInt16, begin: Int64): ParsedToken {
         ParsedToken(kind, slice(begin, at), position(begin), position(at))
     }
@@ -481,7 +495,7 @@ class SourceLexer {
         var pieceBegin = at
         while (true) {
             if (at >= bytes.size || atLineEnd()) {
-                report(begin, at + 1, "unterminated single-line string", "unterminated single-line string")
+                reportUnterminatedLine(begin + prefix, isJava)
                 let token = ParsedToken(kind, slice(begin, at), position(begin), position(at))
                 token.pieces = pieces
                 return token
@@ -644,7 +658,8 @@ class SourceLexer {
             report(at, at + 1, "expected exponent part in hexadecimal float literal", "expected exponent part here")
         }
         let suffixBegin = at
-        while (isWordByte(peek(at)) || peek(at) == b'_') {
+        // A second fraction belongs to the literal as well, so 1.0.1 is one malformed number.
+        while (isWordByte(peek(at)) || peek(at) == b'_' || (peek(at) == b'.' && isDigit(peek(at + 1)))) {
             at++
         }
         if (at > suffixBegin) {
@@ -652,8 +667,11 @@ class SourceLexer {
                 case "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" where kind == TK_INTEGER_LITERAL => ()
                 case "f16" | "f32" | "f64" where !isPrefixed => kind = TK_FLOAT_LITERAL
                 case suffix =>
-                    report(suffixBegin, at, "unknown suffix '${suffix}' for number literal", "unknown suffix")
-                    kind = TK_ILLEGAL
+                    report(suffixBegin, at, "unknown suffix '${suffix}' for number literal", "unknown suffix '${suffix}'")
+                    // Only a malformed type suffix spoils the token; other trailing text is reported and dropped.
+                    if (suffix.startsWith("i") || suffix.startsWith("u") || suffix.startsWith("f")) {
+                        kind = TK_ILLEGAL
+                    }
             }
         }
         make(kind, begin)

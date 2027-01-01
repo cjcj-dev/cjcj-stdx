@@ -1,0 +1,156 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * This source file is part of the Cangjie project, licensed under Apache-2.0
+ * with Runtime Library Exception.
+ *
+ * See https://cangjie-lang.cn/pages/LICENSE for license information.
+ */
+
+package stdx.syntax
+
+import std.ast.cangjieLex
+import std.collection.ArrayList
+import std.unittest.*
+import std.unittest.testmacro.*
+
+private func describe(diagnostics: Array<Diagnostic>): Array<String> {
+    let lines = ArrayList<String>()
+    for (diagnostic in diagnostics) {
+        let message = match (diagnostic.diagInfo) {
+            case Error(text, _) => text
+            case Warning(text, _) => text
+            case _ => ""
+        }
+        let pos = diagnostic.codePos
+        lines.add("${pos.beginLine}:${pos.beginColumn}-${pos.endLine}:${pos.endColumn} ${message}")
+    }
+    lines.toArray()
+}
+
+private func problemsOf(text: String): Array<String> {
+    let (node, diagnostics) = Parser.parseText(text)
+    @Expect(node.isNone())
+    describe(diagnostics)
+}
+
+private func textOf(text: String): String {
+    let (node, diagnostics) = Parser.parseText(text)
+    @Expect(describe(diagnostics), Array<String>())
+    node.getOrThrow().toString()
+}
+
+@Test
+class ParserDiagnosticsTest {
+    @TestCase
+    func numberFollowedByFractionIsRejected(): Unit {
+        @Expect(problemsOf("a.0.1\n"), ["1:4-1:6 unknown suffix '.1' for number literal"])
+        @Expect(problemsOf("a.0.1.2\n"), ["1:4-1:8 unknown suffix '.1.2' for number literal"])
+        @Expect(problemsOf("1.0.1\n"), ["1:4-1:6 unknown suffix '.1' for number literal"])
+        @Expect(textOf("1.0\n"), "1.0")
+        @Expect(textOf("1..5\n"), "1..5")
+        @Expect(textOf("1.foo\n"), "1.foo")
+    }
+
+    @TestCase
+    func memberAccessNamesTheMissingMember(): Unit {
+        @Expect(problemsOf("a. 0.1\n"),
+            ["1:4-1:7 expected a member name after '.' in qualified name, found literal '0.1'"])
+    }
+
+    @TestCase
+    func exclaveNeedsBlockInFragment(): Unit {
+        @Expect(problemsOf("exclave func f()\n"), ["1:9-1:13 expected '{', found keyword 'func'"])
+        @Expect(problemsOf("exclave a\n"), ["1:9-1:10 expected '{', found 'a'"])
+        @Expect(problemsOf("let exclave = 1\n"),
+            ["1:5-1:12 expected identifier or pattern after 'let', found 'exclave'"])
+        @ExpectThrows[UnsupportedException](Parser.parseText("func g() { exclave { 1 } }\n"))
+    }
+
+    @TestCase
+    func exclaveModifiesDeclarationsInBodies(): Unit {
+        for (text in ["func g() { exclave func h() {} }\n", "class A { exclave func f() {} }\n"]) {
+            let (node, diagnostics) = Parser.parseText(text)
+            @Expect(node.isSome())
+            @Expect(diagnostics.size, 0)
+        }
+        @Expect(problemsOf("func g() { exclave a }\n"),
+            ["1:20-1:21 expected declaration, found 'a'",
+                "1:22-1:23 expected expression or declaration, found '}'"])
+    }
+
+    @TestCase
+    func localityQualifierMayFollowCall(): Unit {
+        let (node, diagnostics) = Parser.parseText("func f() { let x = g(1) @local! }\n")
+        @Expect(node.isSome())
+        @Expect(diagnostics.size, 0)
+    }
+
+    @TestCase
+    func brokenVariableDiscardsItsLine(): Unit {
+        @Expect(problemsOf("func f() {\n    let = 3\n}\n"),
+            ["2:9-2:10 expected identifier or pattern after 'let', found '='"])
+    }
+
+    @TestCase
+    func lambdaWithoutArrowStillChecksItsBody(): Unit {
+        @Expect(problemsOf("{ (a, b) => a }\n"),
+            ["1:3-1:4 expected '=>' in lambda expression, found '('",
+                "1:10-1:12 expected ';' or '<NL>', found '=>'",
+                "1:15-1:16 expected expression or declaration, found '}'"])
+        @Expect(problemsOf("{ (a, b) => a\nb }\n"),
+            ["1:3-1:4 expected '=>' in lambda expression, found '('",
+                "1:10-1:12 expected ';' or '<NL>', found '=>'"])
+        @Expect(problemsOf("{ a }\n"), ["1:3-1:4 expected '=>' in lambda expression, found 'a'"])
+    }
+
+    @TestCase
+    func unterminatedStringEndsOnItsLine(): Unit {
+        @Expect(problemsOf("\"abc\n"), ["1:1-1:6 unterminated single-line string"])
+        @Expect(problemsOf("J\"abc\n"), ["1:2-1:7 unterminated single-line string"])
+        let note = "consider using multi-line string if you intended to include '\\n' in string"
+        for ((text, noted) in [("\"abc\n", true), ("J\"abc\n", false)]) {
+            match (Parser.parseText(text)[1][0].diagInfo) {
+                case Error(_, hint) => @Expect(hint.contains(note), noted)
+                case _ => @Fail("Expected an error")
+            }
+        }
+    }
+
+    @TestCase
+    func overflowAnnotationNeedsLambdaOrDeclaration(): Unit {
+        @Expect(problemsOf("@OverflowWrapping a + b\n"),
+            ["1:1-1:18 unexpected annotation '@OverflowWrapping' on a",
+                "1:19-1:20 expected declaration, found 'a'"])
+        @Expect(problemsOf("@Deprecated a\n"), ["1:13-1:14 expected declaration, found 'a'"])
+        let (node, diagnostics) = Parser.parseText("@OverflowWrapping { => 1 }\n")
+        @Expect(node.isSome())
+        @Expect(diagnostics.size, 0)
+    }
+
+    @TestCase
+    func missingParameterNamesTheSeparatorBeforeIt(): Unit {
+        @Expect(problemsOf("func f(a: Int, { }\n"),
+            ["1:15-1:16 unclosed delimiter: '('",
+                "1:16-1:17 expected a argument name after ',' in parameter list, found '{'"])
+    }
+
+    @TestCase
+    func compositeBackquotedNameIsNotAnIdentifier(): Unit {
+        @Expect(problemsOf("`if` + `a b`\n"), ["1:8-1:13 expected expression after '+', found '`b`'"])
+        let (node, diagnostics) = Parser.parseTokens(cangjieLex("`if` + `a b`"), false)
+        @Expect(node.isNone())
+        @Expect(describe(diagnostics), ["1:8-1:11 expected expression after '+', found '`b`'"])
+    }
+
+    @TestCase
+    func byteRuneTokenIsReportedAsUnsupported(): Unit {
+        for (refreshPos in [true, false]) {
+            try {
+                Parser.parseTokens(cangjieLex("b'a'"), refreshPos)
+                @Fail("Expected an exception")
+            } catch (e: UnsupportedException) {
+                @Expect(e.message, "Rune Byte literal is not currently supported.")
+            }
+        }
+    }
+}
