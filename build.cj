@@ -337,7 +337,7 @@ class Toolchain {
 }
 
 // Ask the target preprocessor for active definitions, ignoring comments and disabled branches.
-func hasOpenSSL3(tools: Toolchain, directory: String): Bool {
+func hasSupportedOpenSSL(tools: Toolchain, directory: String): Bool {
     let header = directory + "/openssl/opensslv.h"
     if (!exists(header)) {
         return false
@@ -348,7 +348,7 @@ func hasOpenSSL3(tools: Toolchain, directory: String): Bool {
     for (line in macros.split("\n")) {
         let tokens = line.trimAscii().replace("\t", " ").split(" ", removeEmpty: true)
         if (tokens.size == 3 && tokens[0] == "#define" && tokens[1] == "OPENSSL_VERSION_MAJOR") {
-            return tokens[2] == "3"
+            return (Int64.tryParse(tokens[2]) ?? 0) >= 3
         }
     }
     return false
@@ -367,18 +367,19 @@ func opensslIncludeFlags(call: Invocation, tools: Toolchain): Array<String> {
         if (let Some(directory) <- capture("pkg-config", ["--variable=includedir", "openssl"])) {
             candidates.add(directory)
         }
-        candidates.add(all: ["/opt/homebrew/opt/openssl@3/include", "/usr/local/opt/openssl@3/include",
-            "/usr/local/include", "/usr/include"])
+        candidates.add(all: ["/opt/homebrew/opt/openssl/include", "/opt/homebrew/opt/openssl@3/include",
+            "/usr/local/opt/openssl/include", "/usr/local/opt/openssl@3/include", "/usr/local/include",
+            "/usr/include"])
     }
     for (directory in candidates) {
-        if (hasOpenSSL3(tools, directory)) {
+        if (hasSupportedOpenSSL(tools, directory)) {
             println("cjpm::rerun-if-changed=${directory}/openssl")
-            println("stdx native: OpenSSL 3 headers in ${directory}")
+            println("stdx native: OpenSSL 3+ headers in ${directory}")
             // /usr/include is searched by default; naming it would change the header order.
             return if (directory == "/usr/include" && !call.cross) { [] } else { ["-I" + directory] }
         }
     }
-    throw BuildError("OpenSSL 3 headers were not found; set OPENSSL_INCLUDE_DIR or OPENSSL_ROOT_DIR")
+    throw BuildError("OpenSSL 3+ headers were not found; set OPENSSL_INCLUDE_DIR or OPENSSL_ROOT_DIR")
 }
 
 func zlibSourceDirectory(): String {
@@ -608,13 +609,14 @@ class NativeBuild {
             arguments.add("-l" + OPENSSL_FFI)
         }
         if (isApple(target)) {
-            arguments.add("-Wl,-install_name,@rpath/" + name)
+            arguments.add(all: ["-Wl,-install_name,@rpath/" + name, "-Wl,-rpath,@loader_path"])
             darwinLinkOptions(arguments)
         } else if (isWindows(target)) {
-            arguments.add(all: ["-lcrypt32", "-lws2_32", "-pthread", "-Wl,--export-all-symbols"])
+            arguments.add(all: ["-lcrypt32", "-lws2_32", "-Wl,-Bstatic", "-lpthread", "-Wl,-Bdynamic",
+                "-Wl,--export-all-symbols", "-Wl,--no-insert-timestamp"])
         } else {
             arguments.add(all: ["-ldl", "-s", "-Wl,-z,relro,-z,now,-z,noexecstack", "-Wl,--build-id=none",
-                "-Wl,-Bsymbolic"])
+                "-Wl,-Bsymbolic", "-Wl,--disable-new-dtags", "-Wl,-rpath,\$ORIGIN"])
         }
         arguments.add(all: ["-o", "${directory}/${name}"])
         runChecked(tools.cc, arguments.toArray())
@@ -747,7 +749,7 @@ class Staging {
 
     // A package links once every symbol it needs is defined by the packages already linked,
     // so repeated passes find the dependency order without a hand-written list.
-    private func linkPackages(names: ArrayList<String>, directory: String): Unit {
+    private func linkPackages(names: ArrayList<String>, directory: String): ArrayList<String> {
         let linked = ArrayList<String>()
         var pending = names
         while (pending.size > 0) {
@@ -767,6 +769,7 @@ class Staging {
             }
             pending = failed
         }
+        return linked
     }
 
     private func linkPackage(name: String, directory: String, linked: ArrayList<String>): (Int64, String) {
@@ -779,16 +782,22 @@ class Staging {
         let arguments = ArrayList<String>(tools.targetFlags)
         arguments.add(all: ["-shared", "-o", "${directory}/lib${name}${suffix}"])
         if (isApple(target)) {
-            arguments.add(all: ["-Wl,-force_load," + archive, "-Wl,-install_name,@rpath/lib${name}${suffix}",
-                "-Wl,-rpath,@loader_path"])
+            arguments.add(all: ["${library}/cjstart.o", "-Wl,-force_load," + archive,
+                "-Wl,-install_name,@rpath/lib${name}${suffix}", "-Wl,-rpath,@loader_path",
+                "-Wl,-dead_strip_dylibs"])
             if (name == "stdx.fuzz") {
                 arguments.add("-Wl,-undefined,dynamic_lookup")
             }
             darwinLinkOptions(arguments)
         } else {
             let linker = "${sdk}/third_party/llvm/bin/ld.lld" + HOST_EXE
-            arguments.add(all: [if (tools.clang) { "--ld-path=" + linker } else { "-fuse-ld=lld" }, "${library}/cjstart.o",
-                "-Wl,--whole-archive", archive, "-Wl,--no-whole-archive", "-Wl,--as-needed"])
+            arguments.add(all: [if (tools.clang) { "--ld-path=" + linker } else { "-fuse-ld=lld" },
+                "${library}/cjstart.o"])
+            if (isWindows(target)) {
+                arguments.add(all: ["${library}/cjstartdllentry.o", "-Wl,-e,__CJ_DllMainCRTStartupV1",
+                    "-Wl,--export-all-symbols", "-Wl,--no-insert-timestamp"])
+            }
+            arguments.add(all: ["-Wl,--whole-archive", archive, "-Wl,--no-whole-archive", "-Wl,--as-needed"])
             // The instrumented program that loads stdx.fuzz provides the __sanitizer_* symbols.
             if (name != "stdx.fuzz") {
                 arguments.add("-Wl,--no-undefined")
@@ -824,7 +833,7 @@ class Staging {
         }
         arguments.add("-lm")
         if (isWindows(target)) {
-            arguments.add(all: ["-lcrypt32", "-lws2_32"])
+            arguments.add(all: ["-lcrypt32", "-lws2_32", "-Wl,-Bstatic", "-lpthread", "-Wl,-Bdynamic"])
         } else {
             arguments.add("-ldl")
         }
@@ -836,13 +845,24 @@ class Staging {
     // The compiler loads these two as plugins, so they exist only as shared libraries.
     private func buildAspectPlugins(staticDir: String, strongDir: String, dynamicDir: String): Unit {
         let compiler = compilerPath()
+        let hostMacroDir = "${call.targetDir}/${call.profile}/stdx"
         // As for the packages, use cjc's default optimization: forcing -O2 here can
         // leave weave_aspects referencing private std.fs symbols across the DSO boundary.
         for (name in ["collect_aspects", "weave_aspects"]) {
-            let arguments = ArrayList<String>(["--package", "src/stdx/aspect_cj/plugins/" + name, "--output-type=dylib",
-                "--import-path", dynamicDir, "-L", dynamicDir, "-lstdx.aspect_cj", "-lstdx.chir", "-lstdx.plugin.manager",
-                "-o", "${dynamicDir}/libstdx.${name}${sharedSuffix(call.target)}"])
-            if (call.target != "${hostArch}-${hostOs}") {
+            let arguments = ArrayList<String>(["--package", "src/stdx/aspect_cj/plugins/" + name, "--output-type=dylib"])
+            if (call.cross && exists(hostMacroDir)) {
+                arguments.add(all: ["--import-path", hostMacroDir])
+            }
+            arguments.add(all: ["--import-path", dynamicDir, "-L", dynamicDir, "-lstdx.aspect_cj", "-lstdx.chir",
+                "-lstdx.plugin.manager", "-o", "${dynamicDir}/libstdx.${name}${sharedSuffix(call.target)}"])
+            if (isApple(call.target)) {
+                arguments.add(all: ["--link-options", "-install_name @rpath/libstdx.${name}.dylib -rpath @loader_path"])
+            } else if (isWindows(call.target)) {
+                arguments.add(all: ["--link-options", "--no-insert-timestamp"])
+            } else {
+                arguments.add(all: ["--link-options", "--disable-new-dtags -rpath \$ORIGIN"])
+            }
+            if (call.cross) {
                 arguments.add("--target=" + call.target)
             }
             runChecked(compiler, arguments.toArray())
@@ -852,15 +872,106 @@ class Staging {
         }
     }
 
+    // cjpm --compile-macro binds macro DSOs to the build SDK path (Linux DT_RPATH) or build output
+    // path (Darwin LC_ID_DYLIB). Link install-ready relocatable macro shared libraries from static
+    // package archives so staged SDKs and standalone stdx archives relocate cleanly.
+    private func linkMacros(macros: ArrayList<String>, linked: ArrayList<String>,
+        staticDir: String, strongDir: String, dynamicDir: String): Unit {
+        if (macros.isEmpty() || isWindows(call.target)) {
+            return
+        }
+        let target = call.target
+        let suffix = sharedSuffix(target)
+        let compiler = compilerPath()
+        let sdk = sdkHome()
+        let runtime = "${sdk}/runtime/lib/${platform}"
+        let library = "${sdk}/lib/${platform}"
+        let work = "${native}/macros"
+        resetDirectory(work)
+        for (pkg in macros) {
+            let rel = if (pkg.startsWith("stdx.")) {
+                pkg.removePrefix("stdx.").replace(".", "/")
+            } else {
+                throw BuildError("unexpected macro package ${pkg}")
+            }
+            let srcDir = "src/stdx/${rel}"
+            if (!exists(srcDir)) {
+                throw BuildError("missing macro package source directory: ${srcDir}")
+            }
+            let compileArgs = ArrayList<String>(["--no-sub-pkg", "--package", srcDir, "--output-type=staticlib",
+                "--import-path", dynamicDir, "--output-dir", work])
+            if (exists("build/cfg/native")) {
+                compileArgs.add(all: ["--cfg", "build/cfg/native"])
+            }
+            if (call.profile == "debug") {
+                compileArgs.add("-g")
+            }
+            if (call.cross) {
+                compileArgs.add("--target=" + target)
+            }
+            runChecked(compiler, compileArgs.toArray())
+
+            let archive = "${work}/lib${pkg}.a"
+            let outputLib = "${work}/lib-macro_${pkg}${suffix}"
+            let linkArgs = ArrayList<String>(tools.targetFlags)
+            linkArgs.add(all: ["-shared", "-o", outputLib])
+            if (isApple(target)) {
+                linkArgs.add(all: ["${library}/cjstart.o", "-Wl,-force_load," + archive,
+                    "-Wl,-install_name,@rpath/lib-macro_${pkg}${suffix}",
+                    "-Wl,-rpath,@loader_path/../../../../runtime/lib/${platform}",
+                    "-Wl,-rpath,@loader_path/../../dynamic/stdx",
+                    "-Wl,-rpath,@loader_path",
+                    "-Wl,-dead_strip_dylibs"])
+                darwinLinkOptions(linkArgs)
+            } else {
+                let linker = "${sdk}/third_party/llvm/bin/ld.lld" + HOST_EXE
+                linkArgs.add(all: [if (tools.clang) { "--ld-path=" + linker } else { "-fuse-ld=lld" },
+                    "${library}/cjstart.o",
+                    "-Wl,--whole-archive", archive, "-Wl,--no-whole-archive",
+                    "-Wl,--as-needed", "-Wl,--no-undefined",
+                    "-Wl,-z,relro,-z,now,-z,noexecstack", "-Wl,--hash-style=both",
+                    "-Wl,--disable-new-dtags",
+                    "-Wl,-rpath,\$ORIGIN/../../../../runtime/lib/${platform}:\$ORIGIN/../../dynamic/stdx",
+                    "-Wl,-rpath-link," + runtime])
+                if (call.profile != "debug") {
+                    linkArgs.add("-s")
+                }
+            }
+            linkArgs.add(all: ["-L" + dynamicDir, "-L" + runtime, "-L" + library])
+            for (dependency in linked) {
+                linkArgs.add("-l" + dependency)
+            }
+            for (entry in listFiles(runtime)) {
+                if (entry.startsWith("libcangjie-") && entry.endsWith(suffix)) {
+                    linkArgs.add("-l" + entry[3..entry.size - suffix.size])
+                }
+            }
+            for (file in ["libclang_rt-builtins.a", "libclang_rt.builtins.a"]) {
+                let builtins = "${library}/${file}"
+                if (exists(builtins)) {
+                    linkArgs.add(builtins)
+                    break
+                }
+            }
+            linkArgs.add(all: ["-lm", "-ldl"])
+            runChecked(tools.cc, linkArgs.toArray())
+            copyInto(outputLib, staticDir)
+            copyInto(outputLib, strongDir)
+            copyInto(outputLib, dynamicDir)
+        }
+    }
+
     func run(): Unit {
         if (!exists(compiled)) {
             throw BuildError("missing compiled stdx: ${compiled}")
         }
+        let suffix = sharedSuffix(call.target)
         let staticDir = root + "/static/stdx"
         let strongDir = root + "/static-static-link-extern/stdx"
         let dynamicDir = root + "/dynamic/stdx"
         let packages = ArrayList<String>()
         let interfaces = ArrayList<String>()
+        let macros = ArrayList<String>()
         let regular = HashMap<String, String>()
         let strong = HashMap<String, String>()
         let shared = ArrayList<String>()
@@ -869,7 +980,7 @@ class Staging {
             regular[archive] = "${native}/static/${archive}"
             strong[archive] = if (unit.openssl) { "${native}/static-strong/${archive}" } else { regular[archive] }
             if (unit.openssl) {
-                shared.add("${native}/dynamic/lib${unit.library}${sharedSuffix(call.target)}")
+                shared.add("${native}/dynamic/lib${unit.library}${suffix}")
             }
         }
         for (name in listFiles(compiled)) {
@@ -887,7 +998,12 @@ class Staging {
                     }
                 }
                 packages.add(name[3..name.size - 2])
-            } else if (name.endsWith(".cjo") || name.startsWith("lib-macro_")) {
+            } else if (name.endsWith(".cjo")) {
+                interfaces.add(name)
+            } else if (name.startsWith("lib-macro_")) {
+                if (!isWindows(call.target) && !isWasm(call.target) && name.endsWith(suffix)) {
+                    macros.add(name["lib-macro_".size..name.size - suffix.size])
+                }
                 interfaces.add(name)
             }
         }
@@ -925,8 +1041,9 @@ class Staging {
             for (file in shared) {
                 copyInto(file, dynamicDir)
             }
-            linkPackages(packages, dynamicDir)
+            let linked = linkPackages(packages, dynamicDir)
             buildAspectPlugins(staticDir, strongDir, dynamicDir)
+            linkMacros(macros, linked, staticDir, strongDir, dynamicDir)
         }
         println("stdx stage: ${packages.size} packages in ${root}")
     }
@@ -984,10 +1101,14 @@ func preparePackages(target: String): Unit {
         copyPackage("", target)
         return
     }
+    let tuple = platformDirectory(target)
     let packages = ArrayList<String>(["", "actors", "compress", "compress/zlib", "crypto", "crypto/common",
         "crypto/crypto", "crypto/digest", "effect", "encoding", "encoding/base64", "encoding/hex", "encoding/json",
         "encoding/json/stream", "encoding/url", "log", "logger", "serialization", "serialization/serialization",
-        "string_intern", "syntax", "unittest"])
+        "string_intern", "unittest"])
+    if (exists("${sdkHome()}/modules/${tuple}/std/std.ast.cjo")) {
+        packages.add("syntax")
+    }
     if (target != "wasm32-js") {
         packages.add(all: ["compress/tar", "unittest/data"])
     }

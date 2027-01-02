@@ -236,6 +236,7 @@ if (args[0] === '--version') {
     }
 
     put(`runtime/lib/${tuple}/libcangjie-runtime.dylib`);
+    put(`lib/${tuple}/cjstart.o`);
     put(`out/${target}/release/stdx/libstdx.syntax.a`, archive);
     const postEnv = { ...baseEnv, STDX_TARGET: target, STDX_AR: llvmAr, STDX_NATIVE_ONLY: '0', STDX_DARWIN_LD: fakeLld };
     clearLinks();
@@ -296,7 +297,7 @@ if (args[0] === '--version') {
   }
 });
 
-test('preparePackages includes syntax on all wasm targets and swaps parser_fs for wasm32-js', {
+test('preparePackages gates syntax on wasm std.ast.cjo availability and swaps parser_fs for wasm32-js', {
   skip: process.platform !== 'linux' || !sdk,
 }, t => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'stdx-wasm-syntax-'));
@@ -308,6 +309,9 @@ test('preparePackages includes syntax on all wasm targets and swaps parser_fs fo
   fs.cpSync(repoSrc, path.join(cwd, 'src'), { recursive: true });
   fs.mkdirSync(path.join(cwd, 'build/packages'), { recursive: true });
   fs.writeFileSync(path.join(cwd, 'build/packages/.gitignore'), '*\n!.gitignore\n');
+
+  const fakeSdk = path.join(cwd, 'sdk');
+  fs.mkdirSync(fakeSdk, { recursive: true });
 
   const opensslDir = path.join(cwd, 'openssl/include');
   fs.mkdirSync(path.join(opensslDir, 'openssl'), { recursive: true });
@@ -339,6 +343,7 @@ if (args[0] === '--version') {
 
   const baseEnv = {
     ...process.env,
+    CJPM_SDK_ROOT: fakeSdk,
     STDX_CC: recorder,
     STDX_CXX: recorder,
     STDX_AR: recorder,
@@ -348,21 +353,529 @@ if (args[0] === '--version') {
   };
 
   const syntaxDir = path.join(cwd, 'build/packages/syntax');
-  for (const target of ['wasm32-wasi', 'wasm32-wasip2', 'wasm32-wasip3', 'x86_64-unknown-linux-gnu']) {
+  const wasmTuples = [
+    ['wasm32-wasi', 'wasm32_wasi_cjnative'],
+    ['wasm32-wasip2', 'wasm32_wasip2_cjnative'],
+    ['wasm32-wasip3', 'wasm32_wasip3_cjnative'],
+    ['wasm32-js', 'wasm32_js_cjnative'],
+  ];
+
+  // Without modules/<tuple>/std/std.ast.cjo, wasm targets omit syntax while keeping other packages.
+  for (const [target] of wasmTuples) {
     execFileSync(hook, ['pre-build'], { cwd, env: { ...baseEnv, STDX_TARGET: target } });
-    assert.ok(fs.existsSync(syntaxDir), `${target} must stage build/packages/syntax`);
-    const files = fs.readdirSync(syntaxDir);
-    assert.ok(files.includes('parser.cj'), `${target} missing parser.cj`);
-    assert.ok(files.includes('parser_fs.cj'), `${target} missing parser_fs.cj`);
-    assert.ok(!files.includes('parser_fs_wasmjs.cj'), `${target} must exclude parser_fs_wasmjs.cj`);
+    assert.ok(!fs.existsSync(syntaxDir), `${target} must omit build/packages/syntax without std.ast.cjo`);
+    assert.ok(fs.existsSync(path.join(cwd, 'build/packages/encoding/json')),
+      `${target} must still stage encoding/json`);
   }
 
-  execFileSync(hook, ['pre-build'], { cwd, env: { ...baseEnv, STDX_TARGET: 'wasm32-js' } });
-  assert.ok(fs.existsSync(syntaxDir), 'wasm32-js must stage build/packages/syntax');
-  const jsFiles = fs.readdirSync(syntaxDir);
-  assert.ok(jsFiles.includes('parser.cj'), 'wasm32-js missing parser.cj');
-  assert.ok(jsFiles.includes('parser_fs_wasmjs.cj'), 'wasm32-js missing parser_fs_wasmjs.cj');
-  assert.ok(!jsFiles.includes('parser_fs.cj'), 'wasm32-js must exclude parser_fs.cj');
-  assert.ok(!fs.existsSync(path.join(cwd, 'build/packages/compress/tar_gzip.cj')),
-    'wasm32-js must still exclude tar_gzip.cj');
+  // Native targets always stage syntax regardless of wasm std.ast.cjo.
+  execFileSync(hook, ['pre-build'], { cwd, env: { ...baseEnv, STDX_TARGET: 'x86_64-unknown-linux-gnu' } });
+  assert.ok(fs.existsSync(syntaxDir), 'native linux must stage build/packages/syntax');
+  const nativeFiles = fs.readdirSync(syntaxDir);
+  assert.ok(nativeFiles.includes('parser_fs.cj'));
+  assert.ok(!nativeFiles.includes('parser_fs_wasmjs.cj'));
+
+  // With modules/<tuple>/std/std.ast.cjo present, all wasm targets stage syntax with target parser_fs.
+  for (const [target, tuple] of wasmTuples) {
+    const astCjo = path.join(fakeSdk, 'modules', tuple, 'std', 'std.ast.cjo');
+    fs.mkdirSync(path.dirname(astCjo), { recursive: true });
+    fs.writeFileSync(astCjo, '');
+    execFileSync(hook, ['pre-build'], { cwd, env: { ...baseEnv, STDX_TARGET: target } });
+    assert.ok(fs.existsSync(syntaxDir), `${target} must stage build/packages/syntax when std.ast.cjo exists`);
+    const files = fs.readdirSync(syntaxDir);
+    assert.ok(files.includes('parser.cj'), `${target} missing parser.cj`);
+    if (target === 'wasm32-js') {
+      assert.ok(files.includes('parser_fs_wasmjs.cj'), 'wasm32-js missing parser_fs_wasmjs.cj');
+      assert.ok(!files.includes('parser_fs.cj'), 'wasm32-js must exclude parser_fs.cj');
+      assert.ok(!fs.existsSync(path.join(cwd, 'build/packages/compress/tar_gzip.cj')),
+        'wasm32-js must still exclude tar_gzip.cj');
+    } else {
+      assert.ok(files.includes('parser_fs.cj'), `${target} missing parser_fs.cj`);
+      assert.ok(!files.includes('parser_fs_wasmjs.cj'), `${target} must exclude parser_fs_wasmjs.cj`);
+    }
+  }
+});
+
+test('openssl header detection accepts OpenSSL 3+ majors and rejects older majors', {
+  skip: process.platform !== 'linux' || !sdk,
+}, t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'stdx-openssl-major-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const hook = path.join(cwd, 'hook');
+  execFileSync(path.join(sdk, 'bin/cjc'), [source, '-o', hook], { cwd });
+
+  fs.mkdirSync(path.join(cwd, 'src'), { recursive: true });
+  const opensslDir = path.join(cwd, 'openssl/include');
+  fs.mkdirSync(path.join(opensslDir, 'openssl'), { recursive: true });
+  const zlibDir = path.join(cwd, 'zlib');
+  fs.mkdirSync(zlibDir, { recursive: true });
+  for (const name of ['zlib.h', 'zconf.h', ...['adler32', 'compress', 'crc32', 'deflate', 'gzclose', 'gzlib',
+    'gzread', 'gzwrite', 'infback', 'inffast', 'inflate', 'inftrees', 'trees', 'uncompr', 'zutil'].map(n => `${n}.c`)]) {
+    fs.writeFileSync(path.join(zlibDir, name), '');
+  }
+
+  const recorder = path.join(cwd, 'recorder');
+  fs.writeFileSync(recorder, `#!${process.execPath}
+const fs = require('node:fs');
+const path = require('node:path');
+const args = process.argv.slice(2);
+if (args[0] === '--version') {
+  console.log('clang');
+} else if (args.includes('-E')) {
+  const header = args[args.length - 1];
+  console.log(fs.readFileSync(header, 'utf8'));
+} else if (args.includes('-c') || args.includes('-shared')) {
+  const out = args[args.indexOf('-o') + 1];
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, '');
+} else if (args[0] === 'rcs') {
+  fs.mkdirSync(path.dirname(args[1]), { recursive: true });
+  fs.writeFileSync(args[1], '!<arch>\\n');
+}
+`, { mode: 0o755 });
+
+  const env = {
+    ...process.env,
+    CJPM_SDK_ROOT: cwd,
+    STDX_CC: recorder,
+    STDX_CXX: recorder,
+    STDX_AR: recorder,
+    STDX_NATIVE_ONLY: '1',
+    STDX_TARGET: 'x86_64-w64-mingw32',
+    OPENSSL_INCLUDE_DIR: opensslDir,
+    STDX_ZLIB_SOURCE_DIR: zlibDir,
+  };
+
+  for (const major of [1, 2]) {
+    fs.writeFileSync(path.join(opensslDir, 'openssl/opensslv.h'), `#define OPENSSL_VERSION_MAJOR ${major}\n`);
+    const result = spawnSync(hook, ['pre-build'], { cwd, env, encoding: 'utf8' });
+    assert.equal(result.status, 1, `OpenSSL major ${major} must be rejected`);
+    assert.match(result.stderr, /OpenSSL 3\+ headers were not found/);
+  }
+  for (const major of [3, 4, 5]) {
+    fs.writeFileSync(path.join(opensslDir, 'openssl/opensslv.h'), `#define OPENSSL_VERSION_MAJOR ${major}\n`);
+    const result = spawnSync(hook, ['pre-build'], { cwd, env, encoding: 'utf8' });
+    assert.equal(result.status, 0, `OpenSSL major ${major} must be accepted: ${result.stderr}`);
+    assert.match(result.stdout, /stdx native: OpenSSL 3\+ headers in /);
+  }
+});
+
+test('aspect plugin cross-compilation prioritizes host macro dir and sets target link options', {
+  skip: process.platform !== 'linux' || !sdk,
+}, t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'stdx-aspect-plugins-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const hook = path.join(cwd, 'hook');
+  execFileSync(path.join(sdk, 'bin/cjc'), [source, '-o', hook], { cwd });
+
+  function put(file, data = '', mode = 0o644) {
+    const dest = path.join(cwd, file);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, data, { mode });
+    return dest;
+  }
+
+  const recorder = put('recorder', `#!${process.execPath}
+const fs = require('node:fs');
+const path = require('node:path');
+const args = process.argv.slice(2);
+if (args[0] === '--version') {
+  console.log('clang');
+} else if (args.includes('--package')) {
+  fs.appendFileSync('cjc-calls', JSON.stringify(args) + '\\n');
+  const out = args[args.indexOf('-o') + 1];
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, 'plugin-lib');
+  fs.writeFileSync(out.replace(/libstdx\\.(.*)\\.(dylib|so|dll)$/, 'stdx.aspect_cj.plugins.$1.cjo'), 'plugin-cjo');
+} else if (args.includes('-shared')) {
+  const out = args[args.indexOf('-o') + 1];
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, 'shared-lib');
+}
+`, 0o755);
+
+  const llvmAr = path.join(sdk, 'third_party/llvm/bin/llvm-ar');
+  const archive = '!<arch>\n';
+  const openssl = ['cangjie-dynamicLoader-opensslFFI', 'stdx.crypto.keysFFI', 'stdx.crypto.x509FFI', 'stdx.net.tlsFFI'];
+  const allFfi = [...openssl, ...['compress.tar', 'compress.zlib', 'encoding.json', 'encoding.json.stream']
+    .map(n => `stdx.${n}FFI`)];
+
+  function setupNative(tuple, suffix, includeFuzz = true) {
+    const dir = `build-script-cache/native/${tuple}`;
+    for (const name of openssl) {
+      put(`${dir}/static-strong/lib${name}.a`, archive);
+      put(`${dir}/dynamic/lib${name}${suffix}`, '');
+    }
+    for (const name of [...allFfi, ...(includeFuzz ? ['stdx.fuzzFFI'] : [])]) {
+      put(`${dir}/static/lib${name}.a`, archive);
+    }
+  }
+
+  const baseEnv = {
+    ...process.env,
+    STDX_CC: recorder,
+    STDX_CXX: recorder,
+    CJPM_CJC: recorder,
+    CJPM_SDK_ROOT: cwd,
+    STDX_TARGET_DIR: 'out',
+    STDX_NATIVE_ONLY: '0',
+    STDX_AR: llvmAr,
+  };
+  const callsFile = path.join(cwd, 'cjc-calls');
+  const readCalls = () => fs.readFileSync(callsFile, 'utf8').trim().split('\n').map(JSON.parse);
+
+  // 1. Darwin cross with host macro directory present.
+  const darwinTuple = 'darwin_aarch64_cjnative';
+  setupNative(darwinTuple, '.dylib');
+  put(`runtime/lib/${darwinTuple}/libcangjie-runtime.dylib`);
+  put('out/aarch64-apple-darwin/release/stdx/libstdx.chir.a', archive);
+  put('out/release/stdx/lib-macro_stdx.plugin.so', 'host-macro');
+  execFileSync(hook, ['post-build'], { cwd, env: { ...baseEnv, STDX_TARGET: 'aarch64-apple-darwin' } });
+  const darwinCalls = readCalls();
+  assert.equal(darwinCalls.length, 2);
+  for (const [idx, name] of ['collect_aspects', 'weave_aspects'].entries()) {
+    const args = darwinCalls[idx];
+    const importPaths = [];
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === '--import-path') importPaths.push(args[i + 1]);
+    }
+    assert.deepEqual(importPaths, ['out/release/stdx', `out/${darwinTuple}/dynamic/stdx`]);
+    assert.ok(args.includes('--target=aarch64-apple-darwin'));
+    const linkOptIdx = args.indexOf('--link-options');
+    assert.ok(linkOptIdx >= 0, 'darwin aspect plugin must pass --link-options');
+    assert.equal(args[linkOptIdx + 1], `-install_name @rpath/libstdx.${name}.dylib -rpath @loader_path`);
+  }
+
+  // 2. Native Linux: no duplicate host import path, sets $ORIGIN DT_RPATH.
+  fs.rmSync(callsFile, { force: true });
+  const linuxTuple = 'linux_x86_64_cjnative';
+  setupNative(linuxTuple, '.so');
+  put(`runtime/lib/${linuxTuple}/libcangjie-runtime.so`);
+  put('out/release/stdx/libstdx.chir.a', archive);
+  fs.unlinkSync(path.join(cwd, 'out/release/stdx/lib-macro_stdx.plugin.so'));
+  execFileSync(hook, ['post-build'], { cwd, env: { ...baseEnv, STDX_TARGET: 'x86_64-unknown-linux-gnu' } });
+  const linuxCalls = readCalls();
+  assert.equal(linuxCalls.length, 2);
+  for (const args of linuxCalls) {
+    const importPaths = [];
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === '--import-path') importPaths.push(args[i + 1]);
+    }
+    assert.deepEqual(importPaths, [`out/${linuxTuple}/dynamic/stdx`]);
+    assert.ok(!args.some(a => a.startsWith('--target=')));
+    const linkOptIdx = args.indexOf('--link-options');
+    assert.ok(linkOptIdx >= 0, 'linux aspect plugin must pass --link-options');
+    assert.equal(args[linkOptIdx + 1], '--disable-new-dtags -rpath $ORIGIN');
+  }
+
+  // 3. Windows: deterministic timestamp flag on aspect plugins.
+  fs.rmSync(callsFile, { force: true });
+  const winTuple = 'windows_x86_64_cjnative';
+  setupNative(winTuple, '.dll', false);
+  put(`runtime/lib/${winTuple}/libcangjie-runtime.dll`);
+  put('out/x86_64-w64-mingw32/release/stdx/libstdx.chir.a', archive);
+  execFileSync(hook, ['post-build'], { cwd, env: { ...baseEnv, STDX_TARGET: 'x86_64-w64-mingw32' } });
+  const winCalls = readCalls();
+  assert.equal(winCalls.length, 2);
+  for (const args of winCalls) {
+    const linkOptIdx = args.indexOf('--link-options');
+    assert.ok(linkOptIdx >= 0, 'windows aspect plugin must pass --link-options');
+    assert.equal(args[linkOptIdx + 1], '--no-insert-timestamp');
+  }
+});
+
+test('windows shared links pass DLL entry point, export-all-symbols, no-insert-timestamp, and static pthread', {
+  skip: process.platform !== 'linux' || !sdk,
+}, t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'stdx-win-link-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const hook = path.join(cwd, 'hook');
+  execFileSync(path.join(sdk, 'bin/cjc'), [source, '-o', hook], { cwd });
+
+  function put(file, data = '', mode = 0o644) {
+    const dest = path.join(cwd, file);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, data, { mode });
+    return dest;
+  }
+
+  fs.mkdirSync(path.join(cwd, 'src'), { recursive: true });
+  const opensslDir = path.join(cwd, 'openssl/include');
+  put('openssl/include/openssl/opensslv.h', '#define OPENSSL_VERSION_MAJOR 4\n');
+  const zlibDir = path.join(cwd, 'zlib');
+  for (const name of ['zlib.h', 'zconf.h', ...['adler32', 'compress', 'crc32', 'deflate', 'gzclose', 'gzlib',
+    'gzread', 'gzwrite', 'infback', 'inffast', 'inflate', 'inftrees', 'trees', 'uncompr', 'zutil'].map(n => `${n}.c`)]) {
+    put(`zlib/${name}`, '');
+  }
+
+  const recorder = put('recorder', `#!${process.execPath}
+const fs = require('node:fs');
+const path = require('node:path');
+const args = process.argv.slice(2);
+if (args[0] === '--version') {
+  console.log('clang');
+} else if (args.includes('-E')) {
+  console.log('#define OPENSSL_VERSION_MAJOR 4');
+} else if (args.includes('--package')) {
+  const out = args[args.indexOf('-o') + 1];
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out.replace(/libstdx\\.(.*)\\.dll$/, 'stdx.aspect_cj.plugins.$1.cjo'), 'plugin');
+} else if (args.includes('-c')) {
+  const out = args[args.indexOf('-o') + 1];
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, '');
+} else if (args.includes('-shared')) {
+  const out = args[args.indexOf('-o') + 1];
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, '');
+  fs.appendFileSync('links', JSON.stringify(args) + '\\n');
+} else if (args[0] === 'rcs') {
+  fs.mkdirSync(path.dirname(args[1]), { recursive: true });
+  fs.writeFileSync(args[1], '!<arch>\\n');
+}
+`, 0o755);
+
+  const tuple = 'windows_x86_64_cjnative';
+  const linksFile = path.join(cwd, 'links');
+  const readLinks = () => fs.readFileSync(linksFile, 'utf8').trim().split('\n').map(JSON.parse);
+  const env = {
+    ...process.env,
+    CJPM_SDK_ROOT: cwd,
+    CJPM_CJC: recorder,
+    STDX_CC: recorder,
+    STDX_CXX: recorder,
+    STDX_AR: recorder,
+    STDX_TARGET: 'x86_64-w64-mingw32',
+    STDX_TARGET_DIR: 'out',
+    STDX_NATIVE_ONLY: '1',
+    OPENSSL_INCLUDE_DIR: opensslDir,
+    STDX_ZLIB_SOURCE_DIR: zlibDir,
+  };
+
+  execFileSync(hook, ['pre-build'], { cwd, env });
+  const ffiLinks = readLinks();
+  assert.equal(ffiLinks.length, 4);
+  for (const args of ffiLinks) {
+    assert.ok(args.includes('-Wl,--export-all-symbols'));
+    assert.ok(args.includes('-Wl,--no-insert-timestamp'));
+    assert.ok(args.includes('-lpthread'));
+    const bstatic = args.indexOf('-Wl,-Bstatic');
+    const pthread = args.indexOf('-lpthread');
+    const bdynamic = args.indexOf('-Wl,-Bdynamic');
+    assert.ok(bstatic >= 0 && pthread === bstatic + 1 && bdynamic === pthread + 1,
+      'expected -Wl,-Bstatic -lpthread -Wl,-Bdynamic in Windows FFI link');
+  }
+
+  fs.unlinkSync(linksFile);
+  put(`runtime/lib/${tuple}/libcangjie-runtime.dll`);
+  put('out/x86_64-w64-mingw32/release/stdx/libstdx.encoding.a', '!<arch>\n');
+  const postEnv = {
+    ...env,
+    STDX_NATIVE_ONLY: '0',
+    STDX_AR: path.join(sdk, 'third_party/llvm/bin/llvm-ar'),
+  };
+  execFileSync(hook, ['post-build'], { cwd, env: postEnv });
+  const pkgLinks = readLinks();
+  assert.equal(pkgLinks.length, 1);
+  const args = pkgLinks[0];
+  assert.ok(args.includes(`${cwd}/lib/${tuple}/cjstart.o`));
+  assert.ok(args.includes(`${cwd}/lib/${tuple}/cjstartdllentry.o`));
+  assert.ok(args.includes('-Wl,-e,__CJ_DllMainCRTStartupV1'));
+  assert.ok(args.includes('-Wl,--export-all-symbols'));
+  assert.ok(args.includes('-Wl,--no-insert-timestamp'));
+  assert.ok(args.includes('-lcrypt32'));
+  assert.ok(args.includes('-lws2_32'));
+  const bstatic = args.indexOf('-Wl,-Bstatic');
+  const pthread = args.indexOf('-lpthread');
+  const bdynamic = args.indexOf('-Wl,-Bdynamic');
+  assert.ok(bstatic >= 0 && pthread === bstatic + 1 && bdynamic === pthread + 1,
+    'expected -Wl,-Bstatic -lpthread -Wl,-Bdynamic in Windows package link');
+});
+
+test('linux and darwin macro staging links relocatable DSOs with ORIGIN/loader_path rpaths and cjstart.o', {
+  skip: process.platform !== 'linux' || !sdk,
+}, t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'stdx-macros-stage-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const hook = path.join(cwd, 'hook');
+  execFileSync(path.join(sdk, 'bin/cjc'), [source, '-o', hook], { cwd });
+
+  function put(file, data = '', mode = 0o644) {
+    const dest = path.join(cwd, file);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, data, { mode });
+    return dest;
+  }
+
+  for (const rel of ['actors/macros', 'chir/to_string_macro', 'plugin']) {
+    put(`src/stdx/${rel}/stub.cj`, '');
+  }
+
+  const recorder = put('recorder', `#!${process.execPath}
+const fs = require('node:fs');
+const path = require('node:path');
+const args = process.argv.slice(2);
+if (args[0] === '--version') {
+  console.log('clang');
+} else if (args.includes('--package')) {
+  fs.appendFileSync('events', JSON.stringify({ kind: 'cjc', args }) + '\\n');
+  if (args.includes('--output-type=staticlib')) {
+    const pkgDir = args[args.indexOf('--package') + 1];
+    const outDir = args[args.indexOf('--output-dir') + 1];
+    const pkg = 'stdx.' + pkgDir.replace(/^src\\/stdx\\//, '').replaceAll('/', '.');
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, 'lib' + pkg + '.a'), '!<arch>\\n');
+  } else {
+    const out = args[args.indexOf('-o') + 1];
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    fs.writeFileSync(out, 'plugin-dso');
+    fs.writeFileSync(out.replace(/libstdx\\.(.*)\\.(dylib|so)$/, 'stdx.aspect_cj.plugins.$1.cjo'), 'plugin-cjo');
+  }
+} else if (args.includes('-shared')) {
+  const out = args[args.indexOf('-o') + 1];
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, 'relinked-dso:' + path.basename(out));
+  fs.appendFileSync('events', JSON.stringify({ kind: 'cc', args }) + '\\n');
+}
+`, 0o755);
+
+  const llvmAr = path.join(sdk, 'third_party/llvm/bin/llvm-ar');
+  const archive = '!<arch>\n';
+  const openssl = ['cangjie-dynamicLoader-opensslFFI', 'stdx.crypto.keysFFI', 'stdx.crypto.x509FFI', 'stdx.net.tlsFFI'];
+  const allFfi = [...openssl, ...['compress.tar', 'compress.zlib', 'encoding.json', 'encoding.json.stream', 'fuzz']
+    .map(n => `stdx.${n}FFI`)];
+  const macros = ['stdx.actors.macros', 'stdx.chir.to_string_macro', 'stdx.plugin'];
+
+  function setupNative(tuple, suffix) {
+    const dir = `build-script-cache/native/${tuple}`;
+    for (const name of openssl) {
+      put(`${dir}/static-strong/lib${name}.a`, archive);
+      put(`${dir}/dynamic/lib${name}${suffix}`, '');
+    }
+    for (const name of allFfi) put(`${dir}/static/lib${name}.a`, archive);
+  }
+
+  const eventsFile = path.join(cwd, 'events');
+  const readEvents = () => fs.readFileSync(eventsFile, 'utf8').trim().split('\n').map(JSON.parse);
+  const baseEnv = {
+    ...process.env,
+    CJPM_SDK_ROOT: cwd,
+    CJPM_CJC: recorder,
+    STDX_CC: recorder,
+    STDX_CXX: recorder,
+    STDX_AR: llvmAr,
+    STDX_TARGET_DIR: 'out',
+    STDX_NATIVE_ONLY: '0',
+  };
+
+  // 1. Native Linux macro staging.
+  const linuxTuple = 'linux_x86_64_cjnative';
+  setupNative(linuxTuple, '.so');
+  put(`runtime/lib/${linuxTuple}/libcangjie-runtime.so`);
+  put('out/release/stdx/libstdx.plugin.manager.a', archive);
+  for (const pkg of macros) {
+    put(`out/release/stdx/${pkg}.cjo`, 'cjo');
+    put(`out/release/stdx/lib-macro_${pkg}.so`, 'raw-cjpm-macro');
+  }
+  execFileSync(hook, ['post-build'], { cwd, env: { ...baseEnv, STDX_TARGET: 'x86_64-unknown-linux-gnu' } });
+  const linuxEvents = readEvents();
+  const aspectIndices = linuxEvents
+    .map((e, i) => (e.kind === 'cjc' && e.args.includes('--output-type=dylib') ? i : -1))
+    .filter(i => i >= 0);
+  const macroCompileIndices = linuxEvents
+    .map((e, i) => (e.kind === 'cjc' && e.args.includes('--output-type=staticlib') ? i : -1))
+    .filter(i => i >= 0);
+  assert.equal(aspectIndices.length, 2);
+  assert.equal(macroCompileIndices.length, 3);
+  assert.ok(Math.max(...aspectIndices) < Math.min(...macroCompileIndices),
+    'aspect plugins must build before macro relinking overwrites dynamic/stdx macros');
+
+  const expectedRpath = `-Wl,-rpath,$ORIGIN/../../../../runtime/lib/${linuxTuple}:$ORIGIN/../../dynamic/stdx`;
+  const linuxMacroLinks = linuxEvents.filter(
+    e => e.kind === 'cc' && e.args[e.args.indexOf('-o') + 1].includes('lib-macro_'),
+  );
+  assert.equal(linuxMacroLinks.length, 3);
+  for (const { args } of linuxMacroLinks) {
+    assert.ok(args.includes(`${cwd}/lib/${linuxTuple}/cjstart.o`));
+    assert.ok(args.includes('-Wl,--disable-new-dtags'));
+    assert.ok(args.includes(expectedRpath), `expected ${expectedRpath} in ${JSON.stringify(args)}`);
+    const rpathArgs = args.filter(a => a.startsWith('-Wl,-rpath,'));
+    assert.deepEqual(rpathArgs, [expectedRpath]);
+    assert.ok(!rpathArgs.some(a => a.includes(cwd)), 'macro RPATH must not contain build directory');
+  }
+  for (const variant of ['static', 'static-static-link-extern', 'dynamic']) {
+    for (const pkg of macros) {
+      const staged = fs.readFileSync(path.join(cwd, `out/${linuxTuple}/${variant}/stdx/lib-macro_${pkg}.so`), 'utf8');
+      assert.equal(staged, `relinked-dso:lib-macro_${pkg}.so`);
+    }
+  }
+
+  // 2. Darwin cross package + macro staging.
+  fs.rmSync(eventsFile, { force: true });
+  const darwinTuple = 'darwin_aarch64_cjnative';
+  const fakeLld = put('bin/ld64.lld-19', '#!/bin/sh\nexit 0\n', 0o755);
+  const fakeRt = put('libclang_rt.osx.a', archive);
+  const fakeSysroot = path.join(cwd, 'MacOSX.sdk');
+  fs.mkdirSync(fakeSysroot, { recursive: true });
+  setupNative(darwinTuple, '.dylib');
+  put(`runtime/lib/${darwinTuple}/libcangjie-runtime.dylib`);
+  put(`lib/${darwinTuple}/cjstart.o`);
+  put('out/aarch64-apple-darwin/release/stdx/libstdx.plugin.manager.a', archive);
+  for (const pkg of macros) {
+    put(`out/aarch64-apple-darwin/release/stdx/${pkg}.cjo`, 'cjo');
+    put(`out/aarch64-apple-darwin/release/stdx/lib-macro_${pkg}.dylib`, 'raw-cjpm-darwin-macro');
+  }
+  execFileSync(hook, ['post-build'], {
+    cwd,
+    env: {
+      ...baseEnv,
+      STDX_TARGET: 'aarch64-apple-darwin',
+      STDX_SYSROOT: fakeSysroot,
+      STDX_DARWIN_LD: fakeLld,
+      STDX_DARWIN_RT: fakeRt,
+    },
+  });
+  const darwinEvents = readEvents();
+  const darwinPkgLink = darwinEvents.find(
+    e => e.kind === 'cc' && e.args[e.args.indexOf('-o') + 1].endsWith('libstdx.plugin.manager.dylib'),
+  );
+  assert.ok(darwinPkgLink, 'expected Darwin package link');
+  assert.ok(darwinPkgLink.args.includes(`${cwd}/lib/${darwinTuple}/cjstart.o`),
+    'Darwin linkPackage must include cjstart.o');
+
+  const darwinMacroLinks = darwinEvents.filter(
+    e => e.kind === 'cc' && e.args[e.args.indexOf('-o') + 1].includes('lib-macro_'),
+  );
+  assert.equal(darwinMacroLinks.length, 3);
+  const clangDriver = ['clang-19', 'clang-18', 'clang'].find(
+    bin => spawnSync(bin, ['--version'], { stdio: 'ignore' }).status === 0,
+  );
+  for (const { args } of darwinMacroLinks) {
+    const base = path.basename(args[args.indexOf('-o') + 1]);
+    assert.ok(args.includes(`${cwd}/lib/${darwinTuple}/cjstart.o`));
+    assert.ok(args.includes(`-Wl,-install_name,@rpath/${base}`));
+    assert.ok(args.includes(`-Wl,-rpath,@loader_path/../../../../runtime/lib/${darwinTuple}`));
+    assert.ok(args.includes('-Wl,-rpath,@loader_path/../../dynamic/stdx'));
+    assert.ok(args.includes('-Wl,-rpath,@loader_path'));
+    const fuseLd = args.indexOf('-fuse-ld=lld');
+    const ldPath = args.indexOf('--ld-path=' + fakeLld);
+    assert.ok(fuseLd >= 0 && ldPath > fuseLd);
+    assert.ok(args.includes(fakeRt));
+    if (clangDriver) {
+      const probe = spawnSync(clangDriver, ['-###', ...args], {
+        cwd,
+        env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: '12.0' },
+        encoding: 'utf8',
+      });
+      assert.equal(probe.status, 0, `darwin macro clang -### failed: ${probe.stderr}`);
+      assert.match(probe.stderr, /"-install_name" "@rpath\/lib-macro_/);
+    }
+  }
+  for (const variant of ['static', 'static-static-link-extern', 'dynamic']) {
+    for (const pkg of macros) {
+      const staged = fs.readFileSync(path.join(cwd, `out/${darwinTuple}/${variant}/stdx/lib-macro_${pkg}.dylib`),
+        'utf8');
+      assert.equal(staged, `relinked-dso:lib-macro_${pkg}.dylib`);
+    }
+  }
 });
