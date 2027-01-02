@@ -11,7 +11,7 @@ package stdx.net.http
 import std.collection.ArrayList
 import std.io.*
 
-// The WASI 0.3 host owns connections, TLS, protocol negotiation and async I/O.
+// The host owns connections, TLS and protocol negotiation.
 public class ClientBuilder {
     private var readLimit = Duration.second * 15
     private var writeLimit = Duration.second * 15

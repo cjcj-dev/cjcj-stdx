@@ -54,6 +54,24 @@ func controlCharacterAfterEscapeHasSourcePosition() {
 }
 
 @Test
+func floatAppendReportsRequiredSizeWithoutPartialWrites() {
+    let bytes = Array<Byte>(16, repeat: b'#')
+    unsafe {
+        let handle = acquireArrayRawData(bytes)
+        try {
+            let required = CJ_JSON_WriteBufferAppendFloat(handle.pointer, 1, -0.0)
+            @Expect(required, 2)
+            @Expect(bytes[0], b'#')
+            let written = CJ_JSON_WriteBufferAppendFloat(handle.pointer, bytes.size, -0.0)
+            @Expect(written, 2)
+        } finally {
+            releaseArrayRawData(handle)
+        }
+    }
+    @Expect(String.fromUtf8(bytes[..3]), "-0#")
+}
+
+@Test
 func floatFormattingPreservesFollowingField() {
     let obj = JsonObject()
     obj.put("a", JsonFloat(1.0))

@@ -440,7 +440,7 @@ func nativeUnits(): Array<NativeUnit> {
         NativeUnit("stdx.compress.tarFFI", Windows, "src/stdx/compress/tar/native", ["tar_native_win.c"]),
         NativeUnit("stdx.compress.zlibFFI", Everywhere, "src/stdx/compress/zlib/native", ["zlib.c"]),
         NativeUnit("stdx.encoding.jsonFFI", Everywhere, "src/stdx/encoding/json/native",
-            ["json_tape.c", "json_string_escape.c"]),
+            ["json_tape.c", "json_string_escape.c", "json_number.c"]),
         NativeUnit("stdx.encoding.json.streamFFI", Everywhere, "src/stdx/encoding/json/stream/native", ["utils.c"]),
         NativeUnit("stdx.fuzzFFI", Unix, "src/stdx/fuzz/native",
             ["cj_sancov_standard.c", "fake_stacktrace_printer.c", "utf8_fix.c"]),
@@ -653,6 +653,9 @@ class NativeBuild {
             if (unit.library == "stdx.compress.zlibFFI") {
                 extra.add("-I" + zlib)
                 members.add(all: compileZlib(zlib))
+            } else if (unit.library == "stdx.encoding.json.streamFFI") {
+                // Keep both FFI archives independently linkable with one compilation of the numeric core.
+                members.add("${objects}/stdx.encoding.jsonFFI/json_number.c.o")
             } else if (target == "wasm32-js" && unit.library.startsWith("stdx.crypto.")) {
                 extra.add(all: ["--target=wasm32-unknown-unknown", "-ffreestanding"])
             }
@@ -1094,7 +1097,7 @@ func copyPackage(pkg: String, target: String): Unit {
 }
 
 // cjpm scans every subpackage of src-dir; package.exclude only filters bundles.
-// Guest builds use a subset of the native packages and a target-specific HTTP client.
+// Component targets share the HTTP client; nativeUnits selects the host binding.
 func preparePackages(target: String): Unit {
     cleanPackages()
     if (!isWasm(target)) {
@@ -1120,7 +1123,7 @@ func preparePackages(target: String): Unit {
             "http_response", "http_status_code", "message_utils", "str"]) {
             copy("src/stdx/net/http/${file}.cj", to: "${http}/${file}.cj")
         }
-        copy("src/${target.removePrefix("wasm32-")}/net/http/client.cj", to: "${http}/client.cj")
+        copy("src/wasi/net/http/client.cj", to: "${http}/client.cj")
     }
     for (pkg in packages) {
         copyPackage(pkg, target)

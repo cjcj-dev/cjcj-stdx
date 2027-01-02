@@ -22,6 +22,26 @@ private func render(config: WriteConfig, write: (JsonWriter) -> Unit): String {
 }
 
 @Test
+func floatPrintRequiresRoomForRoundTripDigits() {
+    let value = 1.0000000000000002
+    let expected = "1.0000000000000002"
+    let bytes = Array<Byte>(expected.size + 1, repeat: b'#')
+    unsafe {
+        let handle = acquireArrayRawData(bytes)
+        try {
+            let short = CJ_JSON_FloatPrint(value, handle.pointer, expected.size - 1)
+            @Expect(short, -1)
+            @Expect(bytes[0], b'#')
+            let written = CJ_JSON_FloatPrint(value, handle.pointer, expected.size)
+            @Expect(written, expected.size)
+        } finally {
+            releaseArrayRawData(handle)
+        }
+    }
+    @Expect(String.fromUtf8(bytes), expected + "#")
+}
+
+@Test
 class IndentBufferLimitsTest {
     // The writer buffers 4096 bytes and only checks for room before the line break, so sweep the
     // position at which the indentation ends over every offset around the end of the buffer.

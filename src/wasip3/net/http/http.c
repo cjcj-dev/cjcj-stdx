@@ -96,7 +96,7 @@ void cjw_http_io_future_drop_readable(uint32_t rx);
 void cjw_http_io_future_drop_writable(uint32_t tx);
 #endif
 
-// ---- Guest-side @C interface records shared with src/wasip3/net/http/client.cj ----
+// ---- Guest-side @C interface records shared with src/wasi/net/http/client.cj ----
 typedef struct {
     uint8_t *ptr;
     uint32_t len;

@@ -332,6 +332,9 @@ if (args[0] === '--version') {
 } else if (args.includes('-E')) {
   console.log('#define OPENSSL_VERSION_MAJOR 3');
 } else if (args.includes('-c') || args.includes('-shared')) {
+  if (args.includes('-c') && args.some(arg => arg.endsWith('/net/http/http.c'))) {
+    fs.appendFileSync('http-bindings', args[args.indexOf('-c') + 1] + '\\n');
+  }
   const out = args[args.indexOf('-o') + 1];
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, '');
@@ -361,11 +364,23 @@ if (args[0] === '--version') {
   ];
 
   // Without modules/<tuple>/std/std.ast.cjo, wasm targets omit syntax while keeping other packages.
+  let wasiClient;
   for (const [target] of wasmTuples) {
+    const bindings = path.join(cwd, 'http-bindings');
+    fs.rmSync(bindings, { force: true });
     execFileSync(hook, ['pre-build'], { cwd, env: { ...baseEnv, STDX_TARGET: target } });
     assert.ok(!fs.existsSync(syntaxDir), `${target} must omit build/packages/syntax without std.ast.cjo`);
     assert.ok(fs.existsSync(path.join(cwd, 'build/packages/encoding/json')),
       `${target} must still stage encoding/json`);
+    const client = path.join(cwd, 'build/packages/net/http/client.cj');
+    if (target === 'wasm32-wasip2' || target === 'wasm32-wasip3') {
+      const staged = fs.readFileSync(client, 'utf8');
+      wasiClient ??= staged;
+      assert.equal(staged, wasiClient, 'WASI HTTP clients must differ only in the host binding');
+      assert.equal(fs.readFileSync(bindings, 'utf8'), `src/${target.split('-')[1]}/net/http/http.c\n`);
+    } else {
+      assert.ok(!fs.existsSync(client) && !fs.existsSync(bindings), `${target} must omit WASI HTTP`);
+    }
   }
 
   // Native targets always stage syntax regardless of wasm std.ast.cjo.
