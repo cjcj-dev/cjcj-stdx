@@ -150,6 +150,8 @@ else if (args.includes('--package')) {
     'fuzz'].map(n => `stdx.${n}FFI`)]) put(`${native}/static/lib${name}.a`, archive);
   const member = put('guest.o', 'target member');
   execFileSync(env.STDX_AR, ['rcs', `${native}/static/libstdx.fuzzFFI.a`, member], { cwd });
+  const core = put('core.o', 'syntax core member');
+  execFileSync(env.STDX_AR, ['rcs', `${native}/static/libcangjie-cjsyntax.a`, core], { cwd });
   post();
   const links = fs.readFileSync(path.join(cwd, 'links'), 'utf8').trim().split('\n').map(JSON.parse);
   assert.equal(links.length, 3);
@@ -168,7 +170,7 @@ else if (args.includes('--package')) {
   const membersOf = pkg => execFileSync(env.STDX_AR, ['t', `out/${tuple}/static/stdx/libstdx.${pkg}.a`],
     { cwd, encoding: 'utf8' }).trim();
   assert.equal(membersOf('fuzz'), 'guest.o');
-  assert.equal(membersOf('syntax'), '');
+  assert.equal(membersOf('syntax'), 'core.o');
   assert.equal(membersOf('chir'), '');
   const linux = 'linux_aarch64_cjnative';
   env.STDX_TARGET = 'aarch64-unknown-linux-gnu';
@@ -256,6 +258,8 @@ if (args[0] === '--version') {
   const clearLinks = () => fs.rmSync(linksFile, { force: true });
   const readLinks = () => fs.readFileSync(linksFile, 'utf8').trim().split('\n').map(JSON.parse);
 
+  const putCore = tuple => put(`build-script-cache/native/${tuple}/static/libcangjie-cjsyntax.a`, archive);
+
   const baseEnv = {
     ...process.env,
     STDX_CC: recorder,
@@ -290,6 +294,7 @@ if (args[0] === '--version') {
     put(`out/${target}/release/stdx/libstdx.syntax.a`, archive);
     const postEnv = { ...baseEnv, STDX_TARGET: target, STDX_AR: llvmAr, STDX_NATIVE_ONLY: '0', STDX_DARWIN_LD: fakeLld };
     clearLinks();
+    putCore(tuple);
     execFileSync(hook, ['post-build'], { cwd, env: postEnv });
     const pkgLinks = readLinks();
     assert.equal(pkgLinks.length, 1);
@@ -328,6 +333,7 @@ if (args[0] === '--version') {
     assert.ok(!args.includes('-fuse-ld=lld'));
   }
   clearLinks();
+  putCore('darwin_aarch64_cjnative');
   execFileSync(hook, ['post-build'], {
     cwd,
     env: { ...baseEnv, STDX_TARGET: 'aarch64-apple-darwin', STDX_AR: llvmAr, STDX_NATIVE_ONLY: '0', STDX_DARWIN_LD: fakeNonLld },
@@ -549,6 +555,13 @@ if (args.includes('--output-type=staticlib')) {
   }
 
   // Native targets always stage syntax regardless of wasm std.ast.cjo.
+  const provideCore = tuple => {
+    for (const [file, data] of [[`modules/${tuple}/cjsyntax.cjo`, 'core'], [`lib/${tuple}/libcangjie-cjsyntax.a`, '!<arch>\n']]) {
+      fs.mkdirSync(path.dirname(path.join(fakeSdk, file)), { recursive: true });
+      fs.writeFileSync(path.join(fakeSdk, file), data);
+    }
+  };
+  provideCore('linux_x86_64_cjnative');
   execFileSync(hook, ['pre-build'], { cwd, env: { ...baseEnv, STDX_TARGET: 'x86_64-unknown-linux-gnu' } });
   assert.ok(fs.existsSync(syntaxDir), 'native linux must stage build/packages/syntax');
   const nativeFiles = fs.readdirSync(syntaxDir);
@@ -560,6 +573,7 @@ if (args.includes('--output-type=staticlib')) {
     const astCjo = path.join(fakeSdk, 'modules', tuple, 'std', 'std.ast.cjo');
     fs.mkdirSync(path.dirname(astCjo), { recursive: true });
     fs.writeFileSync(astCjo, '');
+    provideCore(tuple);
     execFileSync(hook, ['pre-build'], { cwd, env: { ...baseEnv, STDX_TARGET: target } });
     assert.ok(fs.existsSync(syntaxDir), `${target} must stage build/packages/syntax when std.ast.cjo exists`);
     const files = fs.readdirSync(syntaxDir);
@@ -1057,5 +1071,83 @@ if (args[0] === '--version') {
         'utf8');
       assert.equal(staged, `relinked-dso:lib-macro_${pkg}.dylib`);
     }
+  }
+});
+
+test('stdx.syntax takes cjsyntax from the SDK or from CJCJ_SYNTAXCORE_SRC and never builds without it', {
+  skip: process.platform !== 'linux' || !sdk,
+}, t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'stdx-syntax-core-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const hook = path.join(cwd, 'hook');
+  execFileSync(path.join(sdk, 'bin/cjc'), [source, '-o', hook], { cwd });
+  const put = (file, data = '') => {
+    const dest = path.join(cwd, file);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, data, { mode: 0o755 });
+    return dest;
+  };
+  fs.cpSync(fileURLToPath(new URL('../../src', import.meta.url)), path.join(cwd, 'src'), { recursive: true });
+  put('build/packages/.gitignore', '*\n!.gitignore\n');
+  put('cjpm.toml', '[package]\n');
+  for (const name of ['zlib.h', 'zconf.h', ...['adler32', 'compress', 'crc32', 'deflate', 'gzclose', 'gzlib',
+    'gzread', 'gzwrite', 'infback', 'inffast', 'inflate', 'inftrees', 'trees', 'uncompr', 'zutil'].map(n => `${n}.c`)]) {
+    put(`zlib/${name}`);
+  }
+  const recorder = put('recorder', `#!${process.execPath}
+const fs = require('node:fs');
+const path = require('node:path');
+const args = process.argv.slice(2);
+fs.appendFileSync('calls', JSON.stringify(args) + '\\n');
+const write = (file, data) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, data);
+};
+if (args[0] === '--version') {
+  console.log('clang');
+} else if (args[0] === 'rcs') {
+  write(args[1], '!<arch>\\n');
+} else if (args.includes('--package')) {
+  const out = args[args.indexOf('--output-dir') + 1];
+  write(path.join(out, args[args.indexOf('-o') + 1]), 'compiled archive');
+  write(path.join(out, 'cjsyntax.cjo'), 'compiled interface');
+} else {
+  write(args[args.indexOf('-o') + 1], '');
+}
+`);
+  for (const [target, tuple] of [
+    ['wasm32-wasi', 'wasm32_wasi_cjnative'], ['wasm32-js', 'wasm32_js_cjnative'],
+  ]) {
+    put(`sdk/modules/${tuple}/std/std.ast.cjo`);
+    const env = { ...process.env, CJPM_SDK_ROOT: path.join(cwd, 'sdk'), CJPM_CJC: recorder, STDX_CC: recorder, STDX_CXX: recorder,
+      STDX_AR: recorder, STDX_ZLIB_SOURCE_DIR: path.join(cwd, 'zlib'), STDX_TARGET: target, STDX_NATIVE_ONLY: '0' };
+    delete env.CJCJ_SYNTAXCORE_SRC;
+    const run = extra => spawnSync(hook, ['pre-build'], { cwd, env: { ...env, ...extra }, encoding: 'utf8' });
+    const declaration = path.join(cwd, 'build/modules/cjsyntax/cjsyntax.cjo');
+    const archive = path.join(cwd, 'build-script-cache/native', tuple, 'static/libcangjie-cjsyntax.a');
+
+    const missing = run({});
+    assert.notEqual(missing.status, 0);
+    assert.match(missing.stdout + missing.stderr, /stdx\.syntax requires cjsyntax/);
+    assert.ok(!fs.existsSync(archive));
+
+    const core = path.dirname(put('core/src/Parser.cj', 'package cjsyntax\n'));
+    const built = run({ CJCJ_SYNTAXCORE_SRC: path.join(cwd, 'core') });
+    assert.equal(built.status, 0, built.stdout + built.stderr);
+    const calls = fs.readFileSync(path.join(cwd, 'calls'), 'utf8').trim().split('\n').map(JSON.parse);
+    const compile = calls.findLast(args => args.includes('--package'));
+    assert.equal(compile[compile.indexOf('--package') + 1], core);
+    assert.ok(compile.includes(`--target=${target}`));
+    assert.equal(fs.readFileSync(declaration, 'utf8'), 'compiled interface');
+    assert.equal(fs.readFileSync(archive, 'utf8'), 'compiled archive');
+    assert.match(built.stdout, /cjpm::link-lib=static=cangjie-cjsyntax/);
+    assert.ok(fs.existsSync(path.join(cwd, 'build/packages/syntax/syntax_adapter.cj')));
+
+    put(`sdk/modules/${tuple}/cjsyntax.cjo`, 'prebuilt interface');
+    put(`sdk/lib/${tuple}/libcangjie-cjsyntax.a`, 'prebuilt archive');
+    const prebuilt = run({});
+    assert.equal(prebuilt.status, 0, prebuilt.stdout + prebuilt.stderr);
+    assert.equal(fs.readFileSync(declaration, 'utf8'), 'prebuilt interface');
+    assert.equal(fs.readFileSync(archive, 'utf8'), 'prebuilt archive');
   }
 });

@@ -1,0 +1,3 @@
+# cjpm validates binary dependencies before running the hook that provides them.
+*
+!.gitignore

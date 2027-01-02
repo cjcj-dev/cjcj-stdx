@@ -66,6 +66,8 @@ func parentPid(): Int64 {
 
 let NATIVE_ROOT = "build-script-cache/native"
 let PACKAGE_ROOT = "build/packages"
+let SYNTAX_CORE_MODULES = "build/modules/cjsyntax"
+const SYNTAX_CORE_ARCHIVE = "libcangjie-cjsyntax.a"
 let HOST_TRIPLE = "${hostArch}-${hostOs}"
 let OPENSSL_FFI = "cangjie-dynamicLoader-opensslFFI"
 let ZLIB_REPOSITORY = "https://gitcode.com/openharmony/third_party_zlib.git"
@@ -851,6 +853,7 @@ class Staging {
             case "libstdx.encoding.json.a" => ["libstdx.encoding.jsonFFI.a"]
             case "libstdx.encoding.json.stream.a" => ["libstdx.encoding.json.streamFFI.a"]
             case "libstdx.fuzz.a" => ["libstdx.fuzzFFI.a"]
+            case "libstdx.syntax.a" => [SYNTAX_CORE_ARCHIVE]
             case _ => []
         }
     }
@@ -1111,6 +1114,11 @@ class Staging {
                 shared.add("${native}/dynamic/lib${unit.library}${suffix}")
             }
         }
+        // The archive is merged into stdx.syntax only. An SDK owns the standalone library.
+        if (exists("${compiled}/libstdx.syntax.a")) {
+            regular[SYNTAX_CORE_ARCHIVE] = "${native}/static/${SYNTAX_CORE_ARCHIVE}"
+            strong[SYNTAX_CORE_ARCHIVE] = regular[SYNTAX_CORE_ARCHIVE]
+        }
         for (name in listFiles(compiled)) {
             if (isWindows(call.target) && name.contains("stdx.fuzz")) {
                 continue
@@ -1161,7 +1169,7 @@ class Staging {
             stagePackageArchive("lib${name}.a", staticDir, regular)
             stagePackageArchive("lib${name}.a", strongDir, strong)
         }
-        for ((archive, file) in regular) {
+        for ((archive, file) in regular where archive != SYNTAX_CORE_ARCHIVE) {
             copyInto(file, staticDir)
             copyInto(strong[archive], strongDir)
         }
@@ -1228,12 +1236,11 @@ func preparePackages(target: String): Unit {
         copyPackage("", target)
         return
     }
-    let tuple = platformDirectory(target)
     let packages = ArrayList<String>(["", "actors", "compress", "compress/zlib", "crypto", "crypto/common",
         "crypto/crypto", "crypto/digest", "effect", "encoding", "encoding/base64", "encoding/hex", "encoding/json",
         "encoding/json/stream", "encoding/url", "log", "logger", "serialization", "serialization/serialization",
         "string_intern", "unittest"])
-    if (exists("${sdkHome()}/modules/${tuple}/std/std.ast.cjo")) {
+    if (syntaxSelected(target)) {
         packages.add("syntax")
     }
     if (target != "wasm32-js") {
@@ -1247,6 +1254,67 @@ func preparePackages(target: String): Unit {
     }
 }
 
+func syntaxSelected(target: String): Bool {
+    !isWasm(target) || exists("${sdkHome()}/modules/${platformDirectory(target)}/std/std.ast.cjo")
+}
+
+// stdx.syntax parses with the cjsyntax package. CJCJ_SYNTAXCORE_SRC names a source checkout of that
+// package, which cjc compiles in place. Without it the SDK must provide the package for the target.
+// cjpm checks that binary dependencies of the host and the target exist before it compiles,
+// and requires each to live in a directory named after its package.
+func stageSyntaxCore(declarations: String): Unit {
+    ensureDirectory(SYNTAX_CORE_MODULES)
+    copy(declarations, to: SYNTAX_CORE_MODULES + "/cjsyntax.cjo", overwrite: true)
+}
+
+func removeSyntaxCore(): Unit {
+    let declarations = SYNTAX_CORE_MODULES + "/cjsyntax.cjo"
+    if (exists(declarations)) {
+        remove(declarations)
+    }
+}
+
+func provideSyntaxCore(call: Invocation): Unit {
+    let tuple = platformDirectory(call.target)
+    let native = "${NATIVE_ROOT}/${tuple}"
+    let archive = "${native}/static/${SYNTAX_CORE_ARCHIVE}"
+    removeSyntaxCore()
+    if (exists(archive)) {
+        remove(archive)
+    }
+    if (!syntaxSelected(call.target)) {
+        return
+    }
+    if (let Some(root) <- env(["CJCJ_SYNTAXCORE_SRC"])) {
+        let source = if (exists(root + "/src")) { root + "/src" } else { root }
+        if (!exists(source)) {
+            throw BuildError("CJCJ_SYNTAXCORE_SRC does not exist: ${root}")
+        }
+        println("cjpm::rerun-if-changed=${source}")
+        let output = native + "/modules"
+        resetDirectory(output)
+        let arguments = ArrayList<String>(["--package", source, "--no-sub-pkg", "--output-type=staticlib",
+            "--output-dir", output, "-o", SYNTAX_CORE_ARCHIVE, if (call.profile == "debug") { "-g" } else { "-O2" }])
+        if (call.cross) {
+            arguments.add("--target=" + call.target)
+        }
+        runChecked(compilerPath(), arguments.toArray())
+        rename("${output}/${SYNTAX_CORE_ARCHIVE}", to: archive)
+        stageSyntaxCore(output + "/cjsyntax.cjo")
+        return
+    }
+    let module = "${sdkHome()}/modules/${tuple}/cjsyntax.cjo"
+    let library = "${sdkHome()}/lib/${tuple}/${SYNTAX_CORE_ARCHIVE}"
+    if (!exists(module) || !exists(library)) {
+        throw BuildError("stdx.syntax requires cjsyntax for ${call.target}: " +
+            "use an SDK that provides it or set CJCJ_SYNTAXCORE_SRC to its package directory")
+    }
+    println("cjpm::rerun-if-changed=${module}")
+    println("cjpm::rerun-if-changed=${library}")
+    stageSyntaxCore(module)
+    copy(library, to: archive, overwrite: true)
+}
+
 func printDirectives(call: Invocation, units: Array<NativeUnit>): Unit {
     println("cjpm::rerun-if-changed=build.cj")
     println("cjpm::rerun-if-changed=build/cfg")
@@ -1254,7 +1322,8 @@ func printDirectives(call: Invocation, units: Array<NativeUnit>): Unit {
     println("cjpm::rerun-if-changed=${PACKAGE_ROOT}")
     for (name in ["STDX_TARGET", "STDX_CC", "STDX_CXX", "STDX_AR", "STDX_SYSROOT", "CC", "CXX", "OPENSSL_INCLUDE_DIR",
         "OPENSSL_ROOT_DIR", "STDX_ZLIB_SOURCE_DIR", "CANGJIE_HOME", "STDX_NATIVE_ONLY", "STDX_DARWIN_LD",
-        "STDX_DARWIN_RT", "CJPM_SDK_ROOT", "CJPM_CJC", "CJPM_AR", "AR", "CJCJ_WASI_SYSROOT"]) {
+        "STDX_DARWIN_RT", "CJPM_SDK_ROOT", "CJPM_CJC", "CJPM_AR", "AR", "CJCJ_WASI_SYSROOT",
+        "CJCJ_SYNTAXCORE_SRC"]) {
         println("cjpm::rerun-if-env-changed=${name}")
     }
     for (name in ["STDX_DARWIN_LD", "STDX_DARWIN_RT"]) {
@@ -1294,6 +1363,10 @@ func preBuild(): Int64 {
     if ((getVariable("STDX_NATIVE_ONLY") ?? "") == "1") {
         return 0
     }
+    provideSyntaxCore(call)
+    if (syntaxSelected(call.target)) {
+        println("cjpm::link-lib=static=cangjie-cjsyntax")
+    }
     preparePackages(call.target)
     return 0
 }
@@ -1310,6 +1383,7 @@ func postBuild(): Int64 {
 
 func preClean(): Int64 {
     cleanPackages()
+    removeSyntaxCore()
     if (exists(NATIVE_ROOT)) {
         remove(NATIVE_ROOT, recursive: true)
     }
