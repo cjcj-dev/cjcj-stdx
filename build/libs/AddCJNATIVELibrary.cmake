@@ -146,7 +146,6 @@ make_cangjie_lib(
     encoding.json.stream IS_SHARED
     DEPENDS cangjie${BACKEND_TYPE}JsonStream
         stdx.encoding.json.streamFFI
-        stdx.encoding.jsonFFI
     CANGJIE_STD_LIB_LINK
         std-core
         std-collection
@@ -158,15 +157,11 @@ make_cangjie_lib(
         std-sort
         std-convert
     OBJECTS ${output_cj_object_dir}/stdx/encoding.json.stream.o
-    FLAGS
-        -lstdx.encoding.json.streamFFI
-        -lstdx.encoding.jsonFFI)
-get_target_property(JSONFFI_OBJS stdx.encoding.jsonFFI SOURCES)
+    FLAGS -lstdx.encoding.json.streamFFI)
 
 add_library(
     stdx.encoding.json.stream STATIC
     $<TARGET_OBJECTS:stdx.encoding.json.streamFFI-objs>
-    ${JSONFFI_OBJS}
     ${output_cj_object_dir}/stdx/encoding.json.stream.o)
 install(TARGETS stdx.encoding.json.stream DESTINATION ${output_triple_name}_${CJNATIVE_BACKEND}${SANITIZER_SUBPATH}/static/stdx)
 

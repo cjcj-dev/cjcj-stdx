@@ -6,10 +6,18 @@
  * See https://cangjie-lang.cn/pages/LICENSE for license information.
  */
 
-#include <stdint.h>
-#include <string.h>
+#include "../../native/json_decimal.h"
 
 #define JSON_CONTROL_CHARACTER (-2)
+
+int64_t CJ_JSON_FloatPrint(double num, uint8_t* dest, int64_t destSize)
+{
+    if (dest == NULL || destSize <= 0 || destSize > INT32_MAX) {
+        return -1;
+    }
+    int64_t len = FormatFloat(dest, destSize, num);
+    return len > destSize ? -1 : len;
+}
 
 #if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 static inline uint64_t swar_ascii_str_stop(uint64_t w)

@@ -653,9 +653,6 @@ class NativeBuild {
             if (unit.library == "stdx.compress.zlibFFI") {
                 extra.add("-I" + zlib)
                 members.add(all: compileZlib(zlib))
-            } else if (unit.library == "stdx.encoding.json.streamFFI") {
-                // Keep both FFI archives independently linkable with one compilation of the numeric core.
-                members.add("${objects}/stdx.encoding.jsonFFI/json_number.c.o")
             } else if (target == "wasm32-js" && unit.library.startsWith("stdx.crypto.")) {
                 extra.add(all: ["--target=wasm32-unknown-unknown", "-ffreestanding"])
             }
@@ -726,7 +723,7 @@ class Staging {
             case "libstdx.crypto.x509.a" => ["libstdx.crypto.x509FFI.a"]
             case "libstdx.net.tls.a" => ["libstdx.net.tlsFFI.a"]
             case "libstdx.encoding.json.a" => ["libstdx.encoding.jsonFFI.a"]
-            case "libstdx.encoding.json.stream.a" => ["libstdx.encoding.jsonFFI.a", "libstdx.encoding.json.streamFFI.a"]
+            case "libstdx.encoding.json.stream.a" => ["libstdx.encoding.json.streamFFI.a"]
             case "libstdx.fuzz.a" => ["libstdx.fuzzFFI.a"]
             case _ => []
         }
@@ -1119,11 +1116,12 @@ func preparePackages(target: String): Unit {
         packages.add("net")
         let http = PACKAGE_ROOT + "/net/http"
         ensureDirectory(http)
+        // cjpm discovers one directory per package. Link the shared sources into that view.
         for (file in ["constants", "exception", "http_body", "http_enum", "http_header", "http_request",
             "http_response", "http_status_code", "message_utils", "str"]) {
-            copy("src/stdx/net/http/${file}.cj", to: "${http}/${file}.cj")
+            HardLink.create("${http}/${file}.cj", to: "src/stdx/net/http/${file}.cj")
         }
-        copy("src/wasi/net/http/client.cj", to: "${http}/client.cj")
+        HardLink.create("${http}/client.cj", to: "src/wasi/net/http/client.cj")
     }
     for (pkg in packages) {
         copyPackage(pkg, target)
