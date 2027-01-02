@@ -137,7 +137,7 @@ int64_t CJ_JSON_WriteBufferAppendFloat(uint8_t* buffer, int64_t capacity, double
     if (len > 0 && (size_t)len < sizeof(tmp)) {
         char* endptr = NULL;
         double parsed = (c_loc != NULL) ? _strtod_l(tmp, &endptr, c_loc) : strtod(tmp, &endptr);
-        if (parsed != num || endptr != tmp + len) {
+        if (memcmp(&parsed, &num, sizeof(double)) != 0 || endptr != tmp + len) {
             len = (c_loc != NULL) ? _snprintf_l(tmp, sizeof(tmp), "%.17g", c_loc, num)
                                   : snprintf(tmp, sizeof(tmp), "%.17g", num);
         }

@@ -295,7 +295,7 @@ extern int64_t CJ_JSON_FloatPrint(const double num, uint8_t* dest, const int64_t
     if (printed > 0 && (size_t)printed < sizeof(tmp)) {
         char* endptr = NULL;
         double parsed = (c_loc != NULL) ? _strtod_l(tmp, &endptr, c_loc) : strtod(tmp, &endptr);
-        if (parsed != num || endptr != tmp + printed) {
+        if (memcmp(&parsed, &num, sizeof(double)) != 0 || endptr != tmp + printed) {
             printed = (c_loc != NULL) ? _snprintf_l(tmp, sizeof(tmp), "%.17g", c_loc, num)
                                       : snprintf(tmp, sizeof(tmp), "%.17g", num);
         }

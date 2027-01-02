@@ -81,10 +81,12 @@ static pthread_mutex_t g_openSslConfigLock = PTHREAD_MUTEX_INITIALIZER;
 #endif
 #endif
 
+#ifndef CANGJIE_OPENSSL_RESOLVE_STRONG
 #ifdef _WIN32
 static INIT_ONCE g_opensslLoadOnce = INIT_ONCE_STATIC_INIT;
-#elif !defined(CANGJIE_OPENSSL_RESOLVE_STRONG)
+#else
 static pthread_once_t g_backendSelectOnce = PTHREAD_ONCE_INIT;
+#endif
 #endif
 
 #ifndef CANGJIE_OPENSSL_RESOLVE_STRONG
