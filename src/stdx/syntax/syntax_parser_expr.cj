@@ -124,6 +124,9 @@ extend SyntaxParser {
         if (isAssignment(operatorKind)) {
             let result = ParsedAssignExpr()
             result.leftValue = left
+            if (operatorKind == TK_ASSIGN) {
+                allowWildcards(left)
+            }
             result.assignOp = operatorKind
             result.assignPos = position
             result.rightExpr = right

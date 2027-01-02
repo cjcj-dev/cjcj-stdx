@@ -2042,6 +2042,7 @@ class SyntaxTreeEmitter {
         } catch (_: ParseFailure) {
             throw IllegalArgumentException("Failed to parse custom annotation arguments.")
         }
+        parser.reportMisplacedWildcards()
         if (sink.hasError || !parser.atEnd()) {
             throw IllegalArgumentException("Failed to parse custom annotation arguments.")
         }

@@ -346,6 +346,8 @@ class ParsedUnaryExpr <: ParsedExpr {
 }
 
 class ParsedWildcardExpr <: ParsedExpr {
+    /* Whether the wildcard is an assignment target or a whole 'case' condition, where no value is needed. */
+    var isAllowed: Bool = false
 }
 
 class ParsedArrayExpr <: ParsedExpr {

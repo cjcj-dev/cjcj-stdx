@@ -86,8 +86,7 @@ extend SyntaxParser {
             return span(result, begin)
         }
         if (current == TK_WILDCARD) {
-            advance()
-            return span(ParsedWildcardExpr(), begin)
+            return parseWildcard()
         }
         if (current == TK_UNSAFE) {
             let position = advance().pos
@@ -359,7 +358,11 @@ extend SyntaxParser {
                 cases.add(span(branch, position))
             } else {
                 let branch = ParsedMatchCaseOther()
-                branch.matchExpr = parseExpression()
+                let condition = parseExpression()
+                if (let wildcard: ParsedWildcardExpr <- condition) {
+                    wildcard.isAllowed = true
+                }
+                branch.matchExpr = condition
                 branch.arrowPos = expectCaseArrow()
                 branch.exprOrDecls = parseCaseBody()
                 others.add(span(branch, position))

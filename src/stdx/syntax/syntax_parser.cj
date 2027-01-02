@@ -31,6 +31,7 @@ class SyntaxParser {
     private var lookIndex = -1
     private var crossedNewline = false
     private var skipNewlines = true
+    private let wildcards = ArrayList<ParsedWildcardExpr>()
     var last: ParsedToken
 
     init(tokens: ArrayList<ParsedToken>, sink: DiagnosticSink) {
@@ -109,16 +110,45 @@ class SyntaxParser {
         token
     }
 
-    func save(): (Int64, ParsedToken, Int64, Bool) {
-        (index, last, sink.mark(), skipNewlines)
+    func save(): (Int64, ParsedToken, Int64, Bool, Int64) {
+        (index, last, sink.mark(), skipNewlines, wildcards.size)
     }
 
-    func restore(state: (Int64, ParsedToken, Int64, Bool)): Unit {
+    func restore(state: (Int64, ParsedToken, Int64, Bool, Int64)): Unit {
         index = state[0]
         last = state[1]
         sink.rollback(state[2])
         skipNewlines = state[3]
+        while (wildcards.size > state[4]) {
+            wildcards.remove(at: wildcards.size - 1)
+        }
         lookIndex = -1
+    }
+
+    func parseWildcard(): ParsedExpr {
+        let token = advance()
+        let wildcard = span(ParsedWildcardExpr(), token.pos)
+        wildcards.add(wildcard)
+        wildcard
+    }
+
+    /* Accepts '_' as the expression itself or as an element of a tuple. */
+    func allowWildcards(target: ?ParsedExpr): Unit {
+        match (target) {
+            case Some(wildcard: ParsedWildcardExpr) => wildcard.isAllowed = true
+            case Some(tuple: ParsedTupleLit) =>
+                for (child in tuple.children) {
+                    allowWildcards(child)
+                }
+            case _ => ()
+        }
+    }
+
+    /* Only what follows a wildcard tells whether it is allowed, so the others are reported once parsing is over. */
+    func reportMisplacedWildcards(): Unit {
+        for (wildcard in wildcards where !wildcard.isAllowed) {
+            sink.error(wildcard.begin, wildcard.end, "unexpected '_' wildcard", "expected expression, found wildcard")
+        }
     }
 
     /* The n-th significant token after the lookahead. */

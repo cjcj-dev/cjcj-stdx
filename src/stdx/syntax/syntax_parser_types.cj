@@ -377,6 +377,7 @@ extend SyntaxParser {
         file.decls = declarations.toArray()
         file.begin = ParsePosition(1, 1)
         file.end = look.end
+        reportMisplacedWildcards()
         file
     }
 
@@ -543,13 +544,18 @@ extend SyntaxParser {
             } else if (see(TK_AT_EXCL) || (seeDeclaration() && !see(TK_EXCLAVE))) {
                 parseDeclaration(DeclScope.Local)
             } else if (seeExpression()) {
-                parseExpression()
+                let expr = parseExpression()
+                // On its own, a fragment such as '(_, a)' is the left side of an assignment.
+                allowWildcards(expr)
+                expr
             } else {
                 None
             }
             return node
         } catch (_: ParseFailure) {
             return None
+        } finally {
+            reportMisplacedWildcards()
         }
     }
 

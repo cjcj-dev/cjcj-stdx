@@ -430,6 +430,7 @@ extend SyntaxParser {
         result.end = piece.end
         let nested = SyntaxParser.ofText(piece.value[1..], piece.begin.shift(1), sink)
         result.block = nested.parseBlock("string interpolation")
+        nested.reportMisplacedWildcards()
         result
     }
 }

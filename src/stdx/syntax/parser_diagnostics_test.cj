@@ -184,4 +184,29 @@ class ParserDiagnosticsTest {
         @Expect(problemsOf("(名"), ["1:5-1:6 unclosed delimiter: '('"])
         @Expect(problemsOf("€"), ["1:1-1:2 unknown start of token: '€'"])
     }
+
+    @TestCase
+    func wildcardIsNotAnExpression(): Unit {
+        for (text in ["_.x", "_.x.y", "_.x()", "_.x = 3", "_[0]", "_()", "_ + 1", "_ += 1", "(_).x"]) {
+            let start = if (text.startsWith("(")) { 2 } else { 1 }
+            @Expect(problemsOf(text), ["1:${start}-1:${start + 1} unexpected '_' wildcard"])
+            let column = start + 11
+            @Expect(problemsOf("func f() { ${text} }"), ["1:${column}-1:${column + 1} unexpected '_' wildcard"])
+        }
+        @Expect(problemsOf("f(_)"), ["1:3-1:4 unexpected '_' wildcard"])
+        @Expect(problemsOf("let a = _"), ["1:9-1:10 unexpected '_' wildcard"])
+        @Expect(problemsOf("func f() { return _ }"), ["1:19-1:20 unexpected '_' wildcard"])
+        @Expect(problemsOf("match { case _ + 1 => 1 }"), ["1:14-1:15 unexpected '_' wildcard"])
+        @Expect(problemsOf("_.x + _.y"),
+            ["1:1-1:2 unexpected '_' wildcard", "1:7-1:8 unexpected '_' wildcard"])
+    }
+
+    @TestCase
+    func wildcardIsAnAssignmentTargetAndPattern(): Unit {
+        for (text in ["_ = 1", "(_, a) = (1, 2)", "let _ = 1", "f(_ = 1)", "match (a) { case _ => 1 }",
+            "match { case a => 1 case _ => 2 }", "_", "(_, a)"]) {
+            @Expect(textOf(text), text)
+        }
+        @Expect(textOf("func f() { _ = a.x }"), "func f() { _ = a.x }")
+    }
 }
