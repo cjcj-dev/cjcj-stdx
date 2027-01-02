@@ -2036,13 +2036,8 @@ class SyntaxTreeEmitter {
     func createCustomAnnotation(invocation: ParsedMacroInvocation): ?ParsedAnnotation {
         let argTokens = createArgumentTokens(invocation)
         let sink = DiagnosticSink()
-        let parser = SyntaxParser(lexTokens(argTokens, false, sink), sink)
-        let annotation = try {
-            parser.parseAnnotationArguments()
-        } catch (_: ParseFailure) {
-            throw IllegalArgumentException("Failed to parse custom annotation arguments.")
-        }
-        parser.reportMisplacedWildcards()
+        let parser = SourceParser.ofTokens(argTokens, false, sink)
+        let annotation = parser.parseAnnotationArguments()
         if (sink.hasError || !parser.atEnd()) {
             throw IllegalArgumentException("Failed to parse custom annotation arguments.")
         }

@@ -14,6 +14,8 @@ cjpm build
 
 在 cjpm 编译仓颉包之前，[build.cj](build.cj) 会构建原生库，并将目标平台所需的源码复制到 `build/packages/`。编译完成后，脚本将 SDK 文件放入 `target/linux_x86_64_cjnative/`。
 
+`stdx.syntax` 使用 `cjsyntax` 包进行语法解析。构建时默认使用 SDK 自带的版本；设置 `CJCJ_SYNTAXCORE_SRC` 后，则从该变量指向的包目录编译。
+
 | 目录 | 适用场景 |
 | --- | --- |
 | `static/stdx` | 默认静态库。优先使用已链接的 OpenSSL 符号，必要时在运行时加载动态库。在 Linux 上使用该回退机制时，请在应用的 `compile-option` 中加入 `-ldl`。 |

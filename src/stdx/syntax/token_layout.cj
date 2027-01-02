@@ -58,11 +58,12 @@ func renderToken(token: Token): String {
     }
 }
 
-func layoutTokens(tokens: Tokens): String {
+func layoutTokens(tokens: Tokens, offsets!: ArrayList<Int64> = ArrayList<Int64>()): String {
     let text = StringBuilder()
     var depth = 0
     for (i in 0..tokens.size) {
         let token = tokens[i]
+        offsets.add(text.size)
         text.append(renderToken(token))
         if (token.kind == TokenKind.LCURL) {
             depth++
@@ -79,36 +80,3 @@ func layoutTokens(tokens: Tokens): String {
     text.toString()
 }
 
-func macroTokenLexer(text: String, begin: ParsePosition, sink: DiagnosticSink): SourceLexer {
-    let lexer = SourceLexer(text, begin, sink)
-    lexer.reservesExclave = false
-    lexer
-}
-
-/* Converts macro tokens to parser tokens, either keeping their positions or laying them out afresh. */
-func lexTokens(tokens: Tokens, refreshPos: Bool, sink: DiagnosticSink): ArrayList<ParsedToken> {
-    if (refreshPos) {
-        return macroTokenLexer(layoutTokens(tokens), ParsePosition(1, 1), sink).tokenize()
-    }
-    let result = ArrayList<ParsedToken>()
-    var end = ParsePosition(1, 1)
-    for (i in 0..tokens.size) {
-        let token = tokens[i]
-        let begin = ParsePosition(token.pos.line, token.pos.column)
-        match (token.kind) {
-            case ILLEGAL => result.add(ParsedToken(TK_ILLEGAL, token.value, begin, begin.shift(token.value.size)))
-            case PACKAGE_IDENTIFIER =>
-                result.add(ParsedToken(TK_PACKAGE_IDENTIFIER, token.value, begin, begin.shift(token.value.size)))
-            case END => ()
-            case _ =>
-                for (item in macroTokenLexer(renderToken(token), begin, sink).tokenize() where item.kind != TK_END) {
-                    result.add(item)
-                }
-        }
-        if (result.size > 0) {
-            end = result[result.size - 1].end
-        }
-    }
-    result.add(ParsedToken(TK_END, "", end, end))
-    result
-}

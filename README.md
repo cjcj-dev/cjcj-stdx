@@ -14,6 +14,8 @@ cjpm build
 
 Before cjpm compiles the Cangjie packages, [build.cj](build.cj) builds the native libraries and copies the selected sources into `build/packages/`. After compilation it places the SDK files in `target/linux_x86_64_cjnative/`.
 
+`stdx.syntax` parses with the `cjsyntax` package. The build takes it from the SDK, or compiles it from the package directory that `CJCJ_SYNTAXCORE_SRC` points to.
+
 | Directory | When to use it |
 | --- | --- |
 | `static/stdx` | Default static libraries. OpenSSL bindings prefer linked symbols and can load shared libraries at runtime. On Linux, add `-ldl` to the application's `compile-option` for this fallback. |

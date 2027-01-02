@@ -8,27 +8,41 @@
 
 package stdx.syntax
 
+import cjsyntax.{lex, Source, TokenSpec}
+import cjsyntax.TokenKind as K
+import std.collection.*
 import std.ast.{cangjieLex, Token, TokenKind, Tokens}
 import std.unittest.*
 import std.unittest.testmacro.*
 
 @Test
 func longestSymbolBeforeUnicodeIdentifier() {
-    for (kind in TK_DOT..=TK_EQUAL) {
-        if (kind == TK_HASH || kind == TK_IS || kind == TK_AS || kind == TK_COALESCING || kind == TK_GE ||
-            kind == TK_RSHIFT || kind == TK_RSHIFT_ASSIGN) {
+    for (code in K.DOT.code..=K.EQUAL.code) {
+        let kind = TokenSpec.fromCode(code)
+        if (kind == K.HASH || kind == K.IS || kind == K.AS || isSplitOperator(kind)) {
             continue
         }
-        let text = TOKEN_TEXTS[Int64(kind)]
-        let tokens = SourceLexer(text + "\u{03b1}", ParsePosition(1, 1), DiagnosticSink()).tokenize()
-        @Expect(tokens[0].kind, kind)
-        @Expect(tokens[1].kind, TK_IDENTIFIER)
+        let tokens = lexedKinds(TokenSpec.spelling(kind) + "\u{03b1}")
+        @Expect(tokens[0], kind.code)
+        @Expect(tokens[1], K.IDENTIFIER.code)
     }
-    let tokens = SourceLexer("<: @! :: >>= ?? quote(#)", ParsePosition(1, 1), DiagnosticSink()).tokenize()
-    let expected = [TK_UPPERBOUND, TK_AT_EXCL, TK_DOUBLE_COLON, TK_GT, TK_GT, TK_ASSIGN, TK_QUEST, TK_QUEST,
-        TK_QUOTE, TK_LPAREN, TK_HASH, TK_RPAREN, TK_END]
+    let tokens = lexedKinds("<: @! :: >>= ?? quote(#)")
+    let expected = [K.UPPERBOUND, K.AT_EXCL, K.DOUBLE_COLON, K.GT, K.GT, K.ASSIGN, K.QUEST, K.QUEST,
+        K.QUOTE, K.LPAREN, K.HASH, K.RPAREN, K.END]
     @Assert(tokens.size, expected.size)
-    for (i in 0..tokens.size) { @Expect(tokens[i].kind, expected[i]) }
+    for (i in 0..tokens.size) { @Expect(tokens[i], expected[i].code) }
+}
+
+private func lexedKinds(text: String): ArrayList<Int64> {
+    let stream = lex(Source(text))
+    let positions = SourcePositions(stream)
+    let kinds = ArrayList<Int64>()
+    for (row in 0..stream.size where stream.kind(row) != K.WHITESPACE) {
+        for (token in rowTokens(stream, row, positions)) {
+            kinds.add(Int64(token.kind))
+        }
+    }
+    kinds
 }
 
 private class RenameMacro <: ASTRewriter {

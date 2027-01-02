@@ -17,7 +17,7 @@ class ParserImpl {
     func parseFile(): (?SyntaxNodeImpl, Array<Diagnostic>) {
         let text = readSourceFileText(filePath)
         let sink = DiagnosticSink()
-        let parser = SyntaxParser.ofText(text, ParsePosition(1, 1), sink)
+        let parser = SourceParser.ofText(text, sink)
         let file = parser.parseSourceFile()
         let lines = text.replace("\r\n", "\n").split("\n")
         file.filePath = filePath
@@ -63,7 +63,7 @@ class ParserImpl {
 
     func parseText(text: String): (?SyntaxNodeImpl, Array<Diagnostic>) {
         let sink = DiagnosticSink()
-        let parser = SyntaxParser.ofText(text, ParsePosition(1, 1), sink)
+        let parser = SourceParser.ofText(text, sink)
         let parsed = parser.parseFragment()
         let problems = exportProblems(sink, [])
         if (sink.hasError) {
@@ -86,7 +86,7 @@ class ParserImpl {
             throw IllegalMemoryException("The input token list is empty.")
         }
         let sink = DiagnosticSink()
-        let parser = SyntaxParser(lexTokens(tokens, refreshPos, sink), sink)
+        let parser = SourceParser.ofTokens(tokens, refreshPos, sink)
         let parsed = parser.parseFragment()
         let problems = exportProblems(sink, [])
         if (sink.hasError) {
