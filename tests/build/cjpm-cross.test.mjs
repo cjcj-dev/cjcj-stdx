@@ -458,8 +458,8 @@ if (args.includes('--output-type=staticlib')) {
     assert.ok(!fs.existsSync(path.join(cwd, 'build/packages/net/http')), `${target} must not stage HTTP sources`);
     if (target === 'wasm32-wasip2' || target === 'wasm32-wasip3') {
       assert.equal(fs.readFileSync(bindings, 'utf8'), `src/${target.split('-')[1]}/net/http/http.c\n`);
-      const targetRoot = path.join('out', target.replace('wasm32-', 'wasm32-unknown-'));
-      const compiled = path.join(targetRoot, 'release/stdx');
+      const triple = target.replace('wasm32-', 'wasm32-unknown-');
+      const compiled = path.join('out', triple, 'release/stdx');
       fs.mkdirSync(path.join(cwd, compiled), { recursive: true });
       const llvm = path.join(sdk, 'third_party/llvm/bin');
       const env = { ...baseEnv, STDX_TARGET: target, STDX_TARGET_DIR: 'out', CJPM_CJC: recorder,
@@ -495,16 +495,33 @@ if (args.includes('--output-type=staticlib')) {
         assert.deepEqual(symbols(`out/${tuple}/static/stdx`), expected);
         assert.equal(size(compiled), size(reference));
       });
+      // The hook reads its parent argv; only the stage name is passed to the hook itself.
+      const recordAt = (base, ...options) => {
+        const dir = path.join(base, triple, options.includes('--mock') ? 'mock' : '',
+          options.includes('-g') ? 'debug' : 'release', 'stdx');
+        fs.mkdirSync(path.join(cwd, dir), { recursive: true });
+        execFileSync(process.execPath, ['-e', `require('node:child_process').execFileSync('./hook', ['post-build'])`,
+          '--', 'build', '--target-dir', base, ...options], {
+          cwd, env: { ...env, STDX_TARGET_DIR: undefined, CJPM_TARGET_DIR: undefined }, argv0: 'cjpm',
+        });
+        return JSON.parse(fs.readFileSync(path.join(cwd, 'http-compile')));
+      };
+      const record = (...options) => recordAt('out', ...options);
+      await t.test(`${target} HTTP preserves a target directory named mock`, () => {
+        for (const base of ['target', 'target/mock']) {
+          const argv = recordAt(base, '--mock');
+          const dir = path.join(base, triple, 'mock/release/stdx');
+          assert.equal(argv[argv.indexOf('--import-path') + 1], dir);
+          assert.equal(argv[argv.indexOf('-o') + 1], path.join(dir, 'libstdx.net.http.a'));
+          assert.ok(fs.existsSync(path.join(cwd, base, 'mock', tuple, 'static/stdx/libstdx.net.http.a')));
+        }
+      });
+      await t.test(`${target} HTTP ignores --test in cjpm compile overrides`, () => {
+        assert.deepEqual(record('--override-compile-option=--test'), args);
+        assert.deepEqual(record('--override-compile-option', '-O2 --test --mock=off'),
+          record('--override-compile-option', '-O2 --mock=off'));
+      });
       await t.test(`${target} HTTP inherits cjpm compile options`, () => {
-        // The hook reads its parent argv; only the stage name is passed to the hook itself.
-        const record = (...options) => {
-          const dir = path.join(targetRoot, options.includes('--mock') ? 'mock' : '',
-            options.includes('-g') ? 'debug' : 'release', 'stdx');
-          fs.mkdirSync(path.join(cwd, dir), { recursive: true });
-          execFileSync(process.execPath, ['-e', `require('node:child_process').execFileSync('./hook', ['post-build'])`,
-            '--', 'build', ...options], { cwd, env, argv0: 'cjpm' });
-          return JSON.parse(fs.readFileSync(path.join(cwd, 'http-compile')));
-        };
         const flags = argv => argv.filter(a => /^(-O|-g|--mock|--coverage)/.test(a)).sort();
         assert.deepEqual(flags(args), []);
         assert.deepEqual(flags(record('--opt-level', '2', '--coverage')), ['--coverage', '-O2']);

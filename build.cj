@@ -222,10 +222,7 @@ func invocation(): Invocation {
     let target = if (isWasm(requested)) {
         requested.replace("wasm32-unknown-", "wasm32-").replace("wasm32-wasip1", "wasm32-wasi")
     } else { requested }
-    var targetDir = env(["STDX_TARGET_DIR", "CJPM_TARGET_DIR"]) ?? optionValue(arguments, "--target-dir") ?? "target"
-    if (arguments.contains("--mock") && !targetDir.endsWith("/mock")) {
-        targetDir += "/mock"
-    }
+    let targetDir = env(["STDX_TARGET_DIR", "CJPM_TARGET_DIR"]) ?? optionValue(arguments, "--target-dir") ?? "target"
     let debug = (getVariable("PROFILE") ?? "") == "debug" || arguments.contains("-g")
     return Invocation(if (target.isEmpty()) { host } else { target }, targetDir,
         if (debug) { "debug" } else { "release" }, !target.isEmpty() && target != host, arguments)
@@ -777,6 +774,7 @@ class Staging {
     private let tools: Toolchain
     private let platform: String
     private let compiled: String
+    private let hostMacroDir: String
     private let root: String
     private let native: String
 
@@ -784,15 +782,15 @@ class Staging {
         this.call = call
         this.tools = tools
         platform = platformDirectory(call.target)
-        root = "${call.targetDir}/${platform}"
+        // cjpm appends mock after the cross triple, but host and SDK paths omit the triple.
+        let mock = if (call.arguments.contains("--mock")) { "/mock" } else { "" }
+        root = "${call.targetDir}${mock}/${platform}"
+        hostMacroDir = "${call.targetDir}${mock}/${call.profile}/stdx"
         native = "${NATIVE_ROOT}/${platform}"
         let triple = if (call.target.startsWith("wasm32-wasi")) {
             "/" + call.target.replace("wasm32-", "wasm32-unknown-")
         } else if (call.cross) { "/" + call.target } else { "" }
-        // cjpm places mock below the cross triple, while the staged SDK uses target/mock/<platform>.
-        compiled = if (hasWasiHttp(call.target) && call.arguments.contains("--mock")) {
-            call.targetDir.removeSuffix("/mock") + "${triple}/mock/${call.profile}/stdx"
-        } else { "${call.targetDir}${triple}/${call.profile}/stdx" }
+        compiled = "${call.targetDir}${triple}${mock}/${call.profile}/stdx"
     }
 
     private func copyInto(source: String, directory: String): Unit {
@@ -822,6 +820,8 @@ class Staging {
         }
         for (option in options) {
             for (flag in splitCompileOptions(option)) {
+                // cjpm reserves --test for the test command.
+                if (flag == "--test") { continue }
                 if (level.isSome() && ["-O", "-O0", "-O1", "-O2", "-O3", "-Os", "-Oz"].contains(flag)) {
                     continue
                 }
@@ -971,7 +971,6 @@ class Staging {
     // The compiler loads these two as plugins, so they exist only as shared libraries.
     private func buildAspectPlugins(staticDir: String, strongDir: String, dynamicDir: String): Unit {
         let compiler = compilerPath()
-        let hostMacroDir = "${call.targetDir}/${call.profile}/stdx"
         // As for the packages, use cjc's default optimization: forcing -O2 here can
         // leave weave_aspects referencing private std.fs symbols across the DSO boundary.
         for (name in ["collect_aspects", "weave_aspects"]) {
