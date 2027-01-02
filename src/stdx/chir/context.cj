@@ -64,6 +64,7 @@ internal class CHIRContext {
     let rawArrays = HashMap<Type, HashMap<UInt32, HashMap<ModalInfo, RawArrayType>>>()
     let runes = HashMap<ModalInfo, RuneType>()
     let units = HashMap<ModalInfo, UnitType>()
+    let voids = HashMap<ModalInfo, VoidType>()
     let vArrays = HashMap<Type, HashMap<Int64, HashMap<ModalInfo, VArrayType>>>()
     let classes = HashMap<ClassLikeDef, HashMap<TypeSignature, HashMap<ModalInfo, ClassLikeType>>>()
     let enums = HashMap<EnumDef, HashMap<TypeSignature, HashMap<ModalInfo, EnumType>>>()

@@ -25375,7 +25375,7 @@ public func deserializePackage(root: CPointer<UInt8>, length: Int64): Package
 
 异常：
 
-- [CHIRException](#class-chirexception) - 当 root 为 null 时抛出异常。
+- [CHIRException](#class-chirexception) - 当 root 为 null，或缓冲区内容不是格式正确的 CHIR 包时，抛出异常。
 
 ## func freeSerializedMemory()
 

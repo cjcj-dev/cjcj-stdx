@@ -107,6 +107,7 @@ internal enum TypeKind {
     | Box
     | `This`
     | Func
+    | Void
 
     /**
      * Checks if this type kind is a C type.
@@ -155,6 +156,7 @@ internal enum TypeKind {
             case Box =>          28
             case `This` =>       29
             case Func =>         30
+            case Void =>         31
         }
     }
 }
@@ -384,7 +386,7 @@ sealed abstract class Type <: ToString & Hashable & Equatable<Type> {
             _kind == TypeKind.`UInt64` || _kind == TypeKind.`UIntNative` || _kind == TypeKind.`Float16` || _kind == TypeKind.`Float32` ||
             _kind == TypeKind.`Float64` || _kind == TypeKind.`Bool` || _kind == TypeKind.`Rune` || _kind == TypeKind.`Unit` ||
             _kind == TypeKind.`Nothing` || _kind == TypeKind.RawArray || _kind == TypeKind.`VArray` || _kind == TypeKind.CPointer ||
-            _kind == TypeKind.CString
+            _kind == TypeKind.CString || _kind == TypeKind.Void
     }
 
     /**
@@ -874,6 +876,7 @@ sealed abstract class Type <: ToString & Hashable & Equatable<Type> {
             case TypeKind.`Rune` => RuneType.get(modal: modal)
             case TypeKind.`Unit` => UnitType.get(modal: modal)
             case TypeKind.`Nothing` => NothingType.get(modal: modal)
+            case TypeKind.Void => VoidType.get(modal: modal)
             case TypeKind.CString => CStringType.get(modal: modal)
             case TypeKind.`This` => ThisType.get(modal: modal)
             case TypeKind.Invalid => InvalidType.get()
@@ -2209,6 +2212,35 @@ public class GenericType <: Type & Equatable<GenericType> {
      */
     public operator func ==(other: GenericType): Bool {
         return refEq(this, other)
+    }
+}
+
+/**
+ * The result of a function that returns no value, and the pointee of an untyped C pointer.
+ *
+ * Optimized CHIR uses it where the source-level type is Unit but no Unit value is produced.
+ */
+internal class VoidType <: BuiltinType & Equatable<VoidType> {
+    private init(modal!: ModalInfo = ModalInfo()) {
+        super(TypeKind.Void, modal: modal)
+        setHashCode()
+    }
+
+    /**
+     * Gets the VoidType of the current context, optionally with modal metadata.
+     * @param modal The modal metadata (default: none).
+     * @return The shared VoidType instance.
+     */
+    public static func get(modal!: ModalInfo = ModalInfo()): VoidType {
+        let ctx = CHIRContext.current()
+        return ctx.intern(ctx.voids, modal, { => VoidType(modal: modal) })
+    }
+
+    /**
+     * All VoidType instances compare equal.
+     */
+    public operator func ==(_: VoidType): Bool {
+        return true
     }
 }
 

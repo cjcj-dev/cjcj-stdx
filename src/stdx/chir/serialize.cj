@@ -349,6 +349,7 @@ class CHIRSerializerImpl {
             case TypeKind.`Bool` => CHIRFormat_CHIRTypeKind.CHIRTypeKind_BOOLEAN
             case TypeKind.`Unit` => CHIRFormat_CHIRTypeKind.CHIRTypeKind_UNIT
             case TypeKind.`Nothing` => CHIRFormat_CHIRTypeKind.CHIRTypeKind_NOTHING
+            case TypeKind.Void => CHIRFormat_CHIRTypeKind.CHIRTypeKind_VOID
             case TypeKind.Tuple => CHIRFormat_CHIRTypeKind.CHIRTypeKind_TUPLE
             case TypeKind.Struct => CHIRFormat_CHIRTypeKind.CHIRTypeKind_STRUCT
             case TypeKind.Enum => CHIRFormat_CHIRTypeKind.CHIRTypeKind_ENUM

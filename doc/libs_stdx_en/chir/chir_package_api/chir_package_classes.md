@@ -25374,7 +25374,7 @@ Return Value:
 
 Exceptions:
 
-- [CHIRException](#class-chirexception) - Thrown when root is null.
+- [CHIRException](#class-chirexception) - Thrown when root is null, or when the buffer does not hold a well-formed CHIR package.
 
 ## func freeSerializedMemory()
 

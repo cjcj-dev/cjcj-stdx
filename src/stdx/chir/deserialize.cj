@@ -26,11 +26,20 @@ public func deserializePackage(root: CPointer<UInt8>, length: Int64): Package {
         throw CHIRException("Invalid CHIR buffer length: ${length}")
     }
     let pkgBuf = Array<UInt8>(length, {x: Int64 => unsafe { root.read(x) }})
-    let pkgFormat = CHIRFormat_CHIRPackage(CHIRWireTable.root(pkgBuf))
     // Do not publish a partially decoded context if validation fails.
-    let pkg = preservingCHIRContext({ => deserializePackage(pkgFormat) })
+    let pkg = preservingCHIRContext({ => decodePackage(pkgBuf) })
     pkg._context.activate()
     return pkg
+}
+
+// The model's own constructors and factories reject operands they cannot accept with general
+// exceptions. Inside the decoder such an operand can only come from the buffer.
+private func decodePackage(pkgBuf: Array<UInt8>): Package {
+    try {
+        return deserializePackage(CHIRFormat_CHIRPackage(CHIRWireTable.root(pkgBuf)))
+    } catch (e: IllegalArgumentException | IndexOutOfBoundsException | NoneValueException) {
+        throw CHIRException("Malformed CHIR package: ${e}")
+    }
 }
 
 private func deserializePackage(pkgFormat: CHIRFormat_CHIRPackage): Package {
@@ -61,6 +70,22 @@ private func callBase(call: ?CHIRFormat_FuncCall): CHIRFormat_Expression {
     requiredField(requiredField(call).GetBase())
 }
 
+private func operandAt(operands: Array<UInt32>, index: Int64): UInt32 {
+    operands.get(index) ?? throw CHIRException("Missing CHIR operand ${index}: the expression has ${operands.size}")
+}
+
+private func operandRange(operands: Array<UInt32>, start: Int64, count: Int64): Array<UInt32> {
+    if (start < 0 || count < 0 || start > operands.size - count) {
+        throw CHIRException("Missing CHIR operands: the expression has ${operands.size}")
+    }
+    operands.slice(start, count)
+}
+
+// A reference in the buffer that resolves to another kind of entity makes the package malformed.
+private func decodedAs<T>(entity: Any): T {
+    (entity as T) ?? throw CHIRException("CHIR reference resolves to an unexpected kind of entity")
+}
+
 private func requiredStrings(values: Array<?String>): ArrayList<String> {
     ArrayList<String>(values.size, { i => requiredField(values[i]) })
 }
@@ -72,6 +97,9 @@ class CHIRDeserializerImpl {
     let id2Value = HashMap<UInt32, Value>()
     let id2Expression = HashMap<UInt32, Expression>()
     let id2CustomTypeDef = HashMap<UInt32, CustomTypeDef>()
+    /* What has been requested since the last entity was resolved, and how many were resolved by then. */
+    private let pending = ArrayList<(String, UInt32)>()
+    private var resolvedCount = 0
     let genericTypeConfig = ArrayList<(GenericType, CHIRFormat_GenericType)>()
 
     init(pkgFormat: CHIRFormat_CHIRPackage) {
@@ -221,6 +249,7 @@ class CHIRDeserializerImpl {
             case CHIRFormat_CHIRTypeKind.CHIRTypeKind_C_STRING => CStringType.get(modal: modal)
             case CHIRFormat_CHIRTypeKind.CHIRTypeKind_UNIT => UnitType.get(modal: modal)
             case CHIRFormat_CHIRTypeKind.CHIRTypeKind_NOTHING => NothingType.get(modal: modal)
+            case CHIRFormat_CHIRTypeKind.CHIRTypeKind_VOID => VoidType.get(modal: modal)
             case CHIRFormat_CHIRTypeKind.CHIRTypeKind_RUNE => RuneType.get(modal: modal)
             case CHIRFormat_CHIRTypeKind.CHIRTypeKind_THIS => ThisType.get(modal: modal)
             case _ => None
@@ -260,8 +289,22 @@ class CHIRDeserializerImpl {
             case CHIRFormat_CHIRTypeKind.CHIRTypeKind_BOXTYPE => TypeKind.Box
             case CHIRFormat_CHIRTypeKind.CHIRTypeKind_THIS => TypeKind.`This`
             case CHIRFormat_CHIRTypeKind.CHIRTypeKind_FUNC => TypeKind.Func
-            case CHIRFormat_CHIRTypeKind.CHIRTypeKind_VOID => throw IllegalArgumentException("Cannot convert 'CHIRTypeKind.CHIRTypeKind_VOID' to 'TypeKind'.")
+            case CHIRFormat_CHIRTypeKind.CHIRTypeKind_VOID => TypeKind.Void
         }
+    }
+
+    // Entities may refer to each other, but asking again for one that is still unresolved only
+    // terminates if something else has been resolved in between.
+    private func beginResolving(id: UInt32, what: String): Unit {
+        let resolved = id2Type.size + id2Value.size + id2Expression.size + id2CustomTypeDef.size
+        if (resolved != resolvedCount) {
+            pending.clear()
+            resolvedCount = resolved
+        }
+        for ((kind, pendingId) in pending where pendingId == id && kind == what) {
+            throw CHIRException("The ${what} at identifier '${id}' refers to itself.")
+        }
+        pending.add((what, id))
     }
 
     private func getType(id: UInt32): Type {
@@ -271,6 +314,7 @@ class CHIRDeserializerImpl {
         if (let Some(v) <- id2Type.get(id)) {
             return v
         }
+        beginResolving(id, "type")
         let ty: Type = match (pkgFormat.GetTypesType(id - 1)) {
             case CHIRFormat_TypeElem.TypeElem_TYPE =>
                 let t = requiredField(pkgFormat.GetTypesAsType(id - 1))
@@ -287,12 +331,12 @@ class CHIRDeserializerImpl {
                         case TypeKind.Tuple =>
                             TupleType.get(argTys.toArray(), modal: modal)
                         case TypeKind.Ref =>
-                            RefType.get(argTys[0])
+                            RefType.get(requiredField(argTys.get(0)))
                         case TypeKind.Box =>
-                            BoxType.get(argTys[0])
+                            BoxType.get(requiredField(argTys.get(0)))
                         case TypeKind.CPointer =>
-                            CPointerType.get(argTys[0], modal: modal)
-                        case _ => throw IllegalArgumentException("Unsupported type kind '${tk}'.")
+                            CPointerType.get(requiredField(argTys.get(0)), modal: modal)
+                        case _ => throw CHIRException("Unsupported type kind '${tk}'.")
                     }
                 }
             case CHIRFormat_TypeElem.TypeElem_RAWARRAYTYPE =>
@@ -336,7 +380,7 @@ class CHIRDeserializerImpl {
                     case TypeKind.Enum =>
                         let enumDef = getCustomTypeDefAs<EnumDef>(def)
                         EnumType.get(enumDef, typeArgs, modal: modal)
-                    case _ => throw IllegalArgumentException("Invalid custom type kind '${typeKind}'.")
+                    case _ => throw CHIRException("Invalid custom type kind '${typeKind}'.")
                 }
             case CHIRFormat_TypeElem.TypeElem_GENERICTYPE =>
                 let genericType = requiredField(pkgFormat.GetTypesAsGenericType(id - 1))
@@ -348,7 +392,7 @@ class CHIRDeserializerImpl {
                 genericTypeConfig.add((result, genericType))
                 result
             case CHIRFormat_TypeElem.TypeElem_NONE =>
-                throw IllegalArgumentException("Unsupported type at identifier '${id}': type is NONE.")
+                throw CHIRException("Unsupported type at identifier '${id}': type is NONE.")
         }
         id2Type[id] = ty
         return ty
@@ -359,7 +403,7 @@ class CHIRDeserializerImpl {
     }
 
     private func getTypeAs<T>(id: UInt32) : T {
-        return requireAs<T>(getType(id))
+        return decodedAs<T>(getType(id))
     }
 
     private func getTypeAs<T>(ids: Array<UInt32>) : Array<T> {
@@ -387,6 +431,7 @@ class CHIRDeserializerImpl {
         if (let Some(v) <- id2Expression.get(id)) {
             return v
         }
+        beginResolving(id, "expression")
         match (pkgFormat.GetExprsType(id - 1)) {
             case CHIRFormat_ExpressionElem.ExpressionElem_LAMBDA =>
                 let exprFormat = requiredField(pkgFormat.GetExprsAsLambda(id - 1))
@@ -464,7 +509,7 @@ class CHIRDeserializerImpl {
                 let exprFormat = requiredField(pkgFormat.GetExprsAsUnaryExpressionBase(id - 1))
                 (deserializeUnaryExpressionBase(exprFormat), requiredField(exprFormat.GetBase()))
             case _ =>
-                throw IllegalArgumentException("Unsupported expression type at identifier '${id}' during CHIR deserialization.")
+                throw CHIRException("Unsupported expression type at identifier '${id}' during CHIR deserialization.")
         }
         id2Expression[id] = expr
         configExpression(exprFormat, expr)
@@ -492,6 +537,7 @@ class CHIRDeserializerImpl {
         if (let Some(v) <- id2CustomTypeDef.get(id)) {
             return v
         }
+        beginResolving(id, "type definition")
         let typeFormat = pkgFormat.GetDefsType(id - 1)
         let value : CustomTypeDef = match (typeFormat) {
             case CHIRFormat_CustomTypeDefElem.CustomTypeDefElem_ENUMDEF =>
@@ -510,7 +556,7 @@ class CHIRDeserializerImpl {
     }
 
     private func getCustomTypeDefAs<T>(id: UInt32) : T {
-        return requireAs<T>(getCustomTypeDef(id))
+        return decodedAs<T>(getCustomTypeDef(id))
     }
 
     private func tryGetCustomTypeDef(id: UInt32): Option<CustomTypeDef> {
@@ -717,6 +763,7 @@ class CHIRDeserializerImpl {
         if (let Some(v) <- id2Value.get(id)) {
             return v
         }
+        beginResolving(id, "value")
         match (pkgFormat.GetValuesType(id - 1)) {
             case CHIRFormat_ValueElem.ValueElem_BLOCK =>
                 let blockFormat = requiredField(pkgFormat.GetValuesAsBlock(id - 1))
@@ -803,7 +850,7 @@ class CHIRDeserializerImpl {
     }
 
     private func getValueAs<T>(id: UInt32): T {
-        return requireAs<T>(getValue(id))
+        return decodedAs<T>(getValue(id))
     }
 
     private func getValueAs<T>(ids: Array<UInt32>) : Array<T> {
@@ -953,7 +1000,7 @@ class CHIRDeserializerImpl {
 
     private func convertExprKind(kind: CHIRFormat_CHIRExprKind): ExprKind {
         return match (kind) {
-            case CHIRFormat_CHIRExprKind.CHIRExprKind_INVALID => throw IllegalArgumentException("Invalid expression kind.")
+            case CHIRFormat_CHIRExprKind.CHIRExprKind_INVALID => throw CHIRException("Invalid expression kind.")
             case CHIRFormat_CHIRExprKind.CHIRExprKind_GOTO => ExprKind.Goto
             case CHIRFormat_CHIRExprKind.CHIRExprKind_BRANCH => ExprKind.Branch
             case CHIRFormat_CHIRExprKind.CHIRExprKind_MULTIBRANCH => ExprKind.MultiBranch
@@ -1035,7 +1082,7 @@ class CHIRDeserializerImpl {
             case CHIRFormat_CHIRExprKind.CHIRExprKind_STARTREGION => ExprKind.StartRegion
             case CHIRFormat_CHIRExprKind.CHIRExprKind_ENDREGION => ExprKind.EndRegion
             case CHIRFormat_CHIRExprKind.CHIRExprKind_INLINEASM =>
-                throw IllegalArgumentException("Unsupported InlineAsm expression kind in stdx.chir.")
+                throw CHIRException("Unsupported InlineAsm expression kind in stdx.chir.")
         }
     }
 
@@ -1441,10 +1488,10 @@ class CHIRDeserializerImpl {
         let base = requiredField(exprFormat.GetBase())
         let kind = convertExprKind(base.GetKind())
         let operands = base.GetOperands()
-        let op = getValue(operands[0])
+        let op = getValue(operandAt(operands, 0))
         let expr: UnaryExpressionBase = if (kind.isTerminator()) {
-            let normal = getValueAs<Block>(operands[1])
-            let err = getValueAs<Block>(operands[2])
+            let normal = getValueAs<Block>(operandAt(operands, 1))
+            let err = getValueAs<Block>(operandAt(operands, 2))
             TryUnaryExpression(kind, op, normal, err)
         } else {
             UnaryExpression(kind, op)
@@ -1457,11 +1504,11 @@ class CHIRDeserializerImpl {
         let base = requiredField(exprFormat.GetBase())
         let kind = convertExprKind(base.GetKind())
         let operands = base.GetOperands()
-        let lhs = getValue(operands[0])
-        let rhs = getValue(operands[1])
+        let lhs = getValue(operandAt(operands, 0))
+        let rhs = getValue(operandAt(operands, 1))
         let expr: BinaryExpressionBase = if (kind.isTerminator()) {
-            let normal = getValueAs<Block>(operands[2])
-            let err = getValueAs<Block>(operands[3])
+            let normal = getValueAs<Block>(operandAt(operands, 2))
+            let err = getValueAs<Block>(operandAt(operands, 3))
             TryBinaryExpression(kind, lhs, rhs, normal, err)
         } else {
             BinaryExpression(kind, lhs, rhs)
@@ -1475,13 +1522,13 @@ class CHIRDeserializerImpl {
         let operands = exprFormat.GetOperands()
         let expr: Expression = match (kind) {
             case ExprKind.Box =>
-                Box(getValue(operands[0]))
+                Box(getValue(operandAt(operands, 0)))
             case ExprKind.CastToConcrete =>
-                CastToConcrete(getValue(operands[0]))
+                CastToConcrete(getValue(operandAt(operands, 0)))
             case ExprKind.CastToGeneric =>
-                CastToGeneric(getValue(operands[0]))
+                CastToGeneric(getValue(operandAt(operands, 0)))
             case ExprKind.Constant =>
-                Constant(getValueAs<LiteralValue>(operands[0]))
+                Constant(getValueAs<LiteralValue>(operandAt(operands, 0)))
             case ExprKind.Exit =>
                 Exit()
             case ExprKind.Exclave =>
@@ -1493,38 +1540,38 @@ class CHIRDeserializerImpl {
             case ExprKind.GetException =>
                 GetException()
             case ExprKind.GetRtti =>
-                GetRTTI(getValue(operands[0]))
+                GetRTTI(getValue(operandAt(operands, 0)))
             case ExprKind.Goto =>
-                GoTo(getValueAs<Block>(operands[0]))
+                GoTo(getValueAs<Block>(operandAt(operands, 0)))
             case ExprKind.Load =>
-                Load(getValue(operands[0]))
+                Load(getValue(operandAt(operands, 0)))
             case ExprKind.RaiseException =>
-                let value = getValue(operands[0])
+                let value = getValue(operandAt(operands, 0))
                 if (operands.size > 1) {
-                    RaiseException(value, getValueAs<Block>(operands[1]))
+                    RaiseException(value, getValueAs<Block>(operandAt(operands, 1)))
                 } else {
                     RaiseException(value)
                 }
             case ExprKind.RawArrayInitByValue =>
-                RawArrayInitByValue(getValue(operands[0]), getValue(operands[1]), getValue(operands[2]))
+                RawArrayInitByValue(getValue(operandAt(operands, 0)), getValue(operandAt(operands, 1)), getValue(operandAt(operands, 2)))
             case ExprKind.RawArrayLiteralInit =>
                 let elements = collectArrayList<Value>(getValue(operands))
-                RawArrayLiteralInit(elements[0], elements[1..])
+                RawArrayLiteralInit(requiredField(elements.get(0)), elements[1..])
             case ExprKind.StaticCast =>
-                StaticCast(getValue(operands[0]))
+                StaticCast(getValue(operandAt(operands, 0)))
             case ExprKind.Store =>
-                Store(getValue(operands[0]), getValue(operands[1]))
+                Store(getValue(operandAt(operands, 0)), getValue(operandAt(operands, 1)))
             case ExprKind.Tuple =>
                 Tuple(collectArrayList<Value>(getValue(operands)))
             case ExprKind.UnboxToRef =>
-                UnboxToRef(getValue(operands[0]))
+                UnboxToRef(getValue(operandAt(operands, 0)))
             case ExprKind.UnboxToValue =>
-                UnboxToValue(getValue(operands[0]))
+                UnboxToValue(getValue(operandAt(operands, 0)))
             case ExprKind.VArrayBuilder =>
                 if (operands.size != 3) {
                     throw CHIRException("Invalid VArrayBuilder operand count: ${operands.size}, expected 3.")
                 }
-                VArrayBuilder(getValue(operands[0]), getValue(operands[1]), getValue(operands[2]))
+                VArrayBuilder(getValue(operandAt(operands, 0)), getValue(operandAt(operands, 1)), getValue(operandAt(operands, 2)))
             case ExprKind.VArrayExpr =>
                 VArrayExpr(collectArrayList<Value>(getValue(operands)))
             case _ => throw CHIRException("Unsupported expression kind '${kind.toString()}'.")
@@ -1538,8 +1585,8 @@ class CHIRDeserializerImpl {
         let targetType = getTypeAs<Type>(exprFormat.GetAllocatedType())
         if (kind.isTerminator()) {
             let operands = base.GetOperands()
-            let normal = getValueAs<Block>(operands[operands.size - 2])
-            let err = getValueAs<Block>(operands[operands.size - 1])
+            let normal = getValueAs<Block>(operandAt(operands, operands.size - 2))
+            let err = getValueAs<Block>(operandAt(operands, operands.size - 1))
             return TryAllocate(targetType, normal, err)
         } else {
             return Allocate(targetType)
@@ -1554,9 +1601,9 @@ class CHIRDeserializerImpl {
         let operands = base.GetOperands()
         let instantiatedTypeArgs = getTypeAs<Type>(funcCall.GetInstantiatedTypeArgs())
         if (kind.isTerminator()) {
-            let args = getValue(operands.slice(0, operands.size - 2))
-            let normal = getValueAs<Block>(operands[operands.size - 2])
-            let err = getValueAs<Block>(operands[operands.size - 1])
+            let args = getValue(operandRange(operands, 0, operands.size - 2))
+            let normal = getValueAs<Block>(operandAt(operands, operands.size - 2))
+            let err = getValueAs<Block>(operandAt(operands, operands.size - 1))
             let funcCallCtx = FuncCallContext(args, instantiatedTypeArgs, None)
             return TryIntrinsic(intrinsicKind, funcCallCtx, normal, err)
         } else {
@@ -1571,10 +1618,10 @@ class CHIRDeserializerImpl {
         let kind = convertExprKind(base.GetKind())
         let elementType = getType(exprFormat.GetElementType())
         let operands = base.GetOperands()
-        let size = getValue(operands[0])
+        let size = getValue(operandAt(operands, 0))
         if (kind.isTerminator()) {
-            let normal = getValueAs<Block>(operands[operands.size - 2])
-            let err = getValueAs<Block>(operands[operands.size - 1])
+            let normal = getValueAs<Block>(operandAt(operands, operands.size - 2))
+            let err = getValueAs<Block>(operandAt(operands, operands.size - 1))
             return TryRawArrayAllocate(elementType, size, normal, err)
         } else {
             return RawArrayAllocate(elementType, size)
@@ -1585,20 +1632,20 @@ class CHIRDeserializerImpl {
         let base = requiredField(exprFormat.GetBase())
         let kind = convertExprKind(base.GetKind())
         let operands = base.GetOperands()
-        let val = getValue(operands[0])
+        let val = getValue(operandAt(operands, 0))
         var result: SpawnBase
         if (kind.isTerminator()) {
-            let normal = getValueAs<Block>(operands[operands.size - 2])
-            let err = getValueAs<Block>(operands[operands.size - 1])
+            let normal = getValueAs<Block>(operandAt(operands, operands.size - 2))
+            let err = getValueAs<Block>(operandAt(operands, operands.size - 1))
             if (operands.size > 3) {
-                let arg = getValue(operands[1])
+                let arg = getValue(operandAt(operands, 1))
                 result = TrySpawn(val, arg, normal, err)
             } else {
                 result = TrySpawn(val, normal, err)
             }
         } else {
             if (operands.size > 1) {
-                let arg = getValue(operands[1])
+                let arg = getValue(operandAt(operands, 1))
                 result = Spawn(val, arg)
             } else {
                 result = Spawn(val)
@@ -1612,14 +1659,14 @@ class CHIRDeserializerImpl {
 
     private func deserializeGetElementRef(exprFormat: CHIRFormat_GetElementRef): GetElementRef {
         let base = requiredField(exprFormat.GetBase())
-        let location = getValue(base.GetOperands()[0])
+        let location = getValue(operandAt(base.GetOperands(), 0))
         let path = collectArrayList<UInt64>(exprFormat.GetPath())
         return GetElementRef(location, path)
     }
 
     private func deserializeGetElementByName(exprFormat: CHIRFormat_GetElementByName): GetElementByName {
         let base = requiredField(exprFormat.GetBase())
-        let location = getValue(base.GetOperands()[0])
+        let location = getValue(operandAt(base.GetOperands(), 0))
         let names = requiredStrings(exprFormat.GetFieldNames())
         return GetElementByName(location, names)
     }
@@ -1627,8 +1674,8 @@ class CHIRDeserializerImpl {
     private func deserializeStoreElementRef(exprFormat: CHIRFormat_StoreElementRef): StoreElementRef {
         let base = requiredField(exprFormat.GetBase())
         let operands = base.GetOperands()
-        let value = getValue(operands[0])
-        let location = getValue(operands[1])
+        let value = getValue(operandAt(operands, 0))
+        let location = getValue(operandAt(operands, 1))
         let path = collectArrayList<UInt64>(exprFormat.GetPath())
         return StoreElementRef(value, location, path)
     }
@@ -1636,8 +1683,8 @@ class CHIRDeserializerImpl {
     private func deserializeStoreElementByName(exprFormat: CHIRFormat_StoreElementByName): StoreElementByName {
         let base = requiredField(exprFormat.GetBase())
         let operands = base.GetOperands()
-        let value = getValue(operands[0])
-        let location = getValue(operands[1])
+        let value = getValue(operandAt(operands, 0))
+        let location = getValue(operandAt(operands, 1))
         let names = requiredStrings(exprFormat.GetFieldNames())
         return StoreElementByName(value, location, names)
     }
@@ -1647,17 +1694,17 @@ class CHIRDeserializerImpl {
         let base = requiredField(funcCall.GetBase())
         let kind = convertExprKind(base.GetKind())
         let operands = base.GetOperands()
-        let callee = getValue(operands[0])
+        let callee = getValue(operandAt(operands, 0))
         let instantiatedTypeArgs = getType(funcCall.GetInstantiatedTypeArgs())
         let objType: ?Type = if (let Some(v) <- tryGetType(funcCall.GetObjType())) { v } else { None }
         if (kind.isTerminator()) {
-            let args = getValue(operands.slice(1, operands.size - 3))
-            let normal = getValueAs<Block>(operands[operands.size - 2])
-            let err = getValueAs<Block>(operands[operands.size - 1])
+            let args = getValue(operandRange(operands, 1, operands.size - 3))
+            let normal = getValueAs<Block>(operandAt(operands, operands.size - 2))
+            let err = getValueAs<Block>(operandAt(operands, operands.size - 1))
             let funcCallCtx = FuncCallContext(args, instantiatedTypeArgs, objType)
             return TryApply(callee, funcCallCtx, normal, err)
         } else {
-            let args = getValue(operands.slice(1, operands.size - 1))
+            let args = getValue(operandRange(operands, 1, operands.size - 1))
             let funcCallCtx = FuncCallContext(args, instantiatedTypeArgs, objType)
             let result = Apply(callee, funcCallCtx)
             if (exprFormat.GetIsSuperCall()) {
@@ -1682,20 +1729,20 @@ class CHIRDeserializerImpl {
         let kind = convertExprKind(base.GetKind())
         let operands = base.GetOperands()
         assert(operands.size >= 2, "Invoke operands must include a method and caller.")
-        let method = getValueAs<Function>(operands[0])
-        let caller = getValue(operands[1])
+        let method = getValueAs<Function>(operandAt(operands, 0))
+        let caller = getValue(operandAt(operands, 1))
         let instantiatedTypeArgs = getType(funcCall.GetInstantiatedTypeArgs())
         let objType: ?Type = if (let Some(v) <- tryGetType(funcCall.GetObjType())) { v } else { None }
         let overflowStrategy = convertOverflowStrategy(exprFormat.GetOverflowStrategy())
         if (kind.isTerminator()) {
-            let args = getValue(operands.slice(2, operands.size - 4))
-            let normal = getValueAs<Block>(operands[operands.size - 2])
-            let err = getValueAs<Block>(operands[operands.size - 1])
+            let args = getValue(operandRange(operands, 2, operands.size - 4))
+            let normal = getValueAs<Block>(operandAt(operands, operands.size - 2))
+            let err = getValueAs<Block>(operandAt(operands, operands.size - 1))
             let funcCallCtx = FuncCallContext(args, instantiatedTypeArgs, objType)
             let invokeCallCtx = InvokeCallContext(caller, funcCallCtx, method, overflowStrategy: overflowStrategy)
             return TryInvoke(invokeCallCtx, normal, err)
         } else {
-            let args = getValue(operands.slice(2, operands.size - 2))
+            let args = getValue(operandRange(operands, 2, operands.size - 2))
             let funcCallCtx = FuncCallContext(args, instantiatedTypeArgs, objType)
             let invokeCallCtx = InvokeCallContext(caller, funcCallCtx, method, overflowStrategy: overflowStrategy)
             return Invoke(invokeCallCtx)
@@ -1706,11 +1753,11 @@ class CHIRDeserializerImpl {
         let base = requiredField(exprFormat.GetBase())
         let kind = convertExprKind(base.GetKind())
         let operands = base.GetOperands()
-        let operand = getValue(operands[0])
+        let operand = getValue(operandAt(operands, 0))
         let overflow = convertOverflowStrategy(exprFormat.GetOverflowStrategy())
         if (kind.isTerminator()) {
-            let normal = getValueAs<Block>(operands[operands.size - 2])
-            let err = getValueAs<Block>(operands[operands.size - 1])
+            let normal = getValueAs<Block>(operandAt(operands, operands.size - 2))
+            let err = getValueAs<Block>(operandAt(operands, operands.size - 1))
             return TryNumericCast(operand, normal, err)
         } else {
             return NumericCast(operand, overflow)
@@ -1719,21 +1766,21 @@ class CHIRDeserializerImpl {
 
     private func deserializeInstanceOf(exprFormat: CHIRFormat_InstanceOf): InstanceOf {
         let base = requiredField(exprFormat.GetBase())
-        let operand = getValue(base.GetOperands()[0])
+        let operand = getValue(operandAt(base.GetOperands(), 0))
         let targetTy = getType(exprFormat.GetTargetType())
         return InstanceOf(operand, targetTy)
     }
 
     private func deserializeField(exprFormat: CHIRFormat_Field): Field {
         let base = requiredField(exprFormat.GetBase())
-        let val = getValue(base.GetOperands()[0])
+        let val = getValue(operandAt(base.GetOperands(), 0))
         let path = collectArrayList<UInt64>(exprFormat.GetPath())
         return Field(val, path)
     }
 
     private func deserializeFieldByName(exprFormat: CHIRFormat_FieldByName): FieldByName {
         let base = requiredField(exprFormat.GetBase())
-        let val = getValue(base.GetOperands()[0])
+        let val = getValue(operandAt(base.GetOperands(), 0))
         let names = requiredStrings(exprFormat.GetFieldNames())
         return FieldByName(val, names)
     }
@@ -1741,9 +1788,9 @@ class CHIRDeserializerImpl {
     private func deserializeBranch(exprFormat: CHIRFormat_Branch): Branch {
         let base = requiredField(exprFormat.GetBase())
         let operands = base.GetOperands()
-        let condition = getValue(operands[0])
-        let trueTarget = getValueAs<Block>(operands[1])
-        let falseTarget = getValueAs<Block>(operands[2])
+        let condition = getValue(operandAt(operands, 0))
+        let trueTarget = getValueAs<Block>(operandAt(operands, 1))
+        let falseTarget = getValueAs<Block>(operandAt(operands, 2))
         let expr = Branch(condition, trueTarget, falseTarget)
         expr._sourceExpr = convertSourceExpr(exprFormat.GetSourceExpr())
         return expr
@@ -1752,11 +1799,11 @@ class CHIRDeserializerImpl {
     private func deserializeMultiBranch(exprFormat: CHIRFormat_MultiBranch): MultiBranch {
         let base = requiredField(exprFormat.GetBase())
         let operands = base.GetOperands()
-        let condition = getValue(operands[0])
-        let defaultTarget = getValueAs<Block>(operands[1])
+        let condition = getValue(operandAt(operands, 0))
+        let defaultTarget = getValueAs<Block>(operandAt(operands, 1))
         let targets = ArrayList<Block>()
         for (i in 2..operands.size) {
-            targets.add(getValueAs<Block>(operands[i]))
+            targets.add(getValueAs<Block>(operandAt(operands, i)))
         }
         let caseValues = collectArrayList<UInt64>(exprFormat.GetCaseValues())
         // Retain the source meaning of the default edge through plugin transformations.
@@ -1768,7 +1815,7 @@ class CHIRDeserializerImpl {
     private func deserializeDebug(exprFormat: CHIRFormat_Debug): Debug {
         let base = requiredField(exprFormat.GetBase())
         let operands = base.GetOperands()
-        let location = getValue(operands[0])
+        let location = getValue(operandAt(operands, 0))
         let srcCodeName = exprFormat.GetSrcCodeName()
         return Debug(location, srcCodeName)
     }
@@ -1789,7 +1836,7 @@ class CHIRDeserializerImpl {
 
     private func deserializeGetInstantiateValue(exprFormat: CHIRFormat_GetInstantiateValue): GetInstantiateValue {
         let base = requiredField(exprFormat.GetBase())
-        let funcDecl = getValueAs<Function>(base.GetOperands()[0])
+        let funcDecl = getValueAs<Function>(operandAt(base.GetOperands(), 0))
         let instantiateTypes = ArrayList<Type>()
         for (id in exprFormat.GetInstantiateTypes()) {
             instantiateTypes.add(getType(id))
