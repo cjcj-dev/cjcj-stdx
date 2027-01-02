@@ -27,6 +27,7 @@ import std.env.*
 import std.fs.*
 import std.io.*
 import std.process.*
+import std.regex.Regex
 import std.sort.*
 
 @When[os == "Windows"]
@@ -157,10 +158,11 @@ func listFiles(path: String): ArrayList<String> {
 /* ---------- the cjpm invocation that started this script ---------- */
 
 struct Invocation {
-    Invocation(let target: String, let targetDir: String, let profile: String, let cross: Bool) {}
+    Invocation(let target: String, let targetDir: String, let profile: String, let cross: Bool,
+        let arguments: Array<String>) {}
 }
 
-// The hook interface passes only the stage name, so read --target, --target-dir and -g from cjpm itself.
+// The hook interface passes only the stage name, so read build options from cjpm itself.
 func cjpmArguments(): Array<String> {
     var pid = parentPid()
     var depth = 0
@@ -203,7 +205,17 @@ func optionValue(arguments: Array<String>, name: String): ?String {
 }
 
 func invocation(): Invocation {
-    let arguments = cjpmArguments()
+    // Keep a compiler override such as `-g` from also selecting cjpm's debug output directory.
+    let cli = cjpmArguments().iterator()
+    let args = ArrayList<String>()
+    while (let Some(arg) <- cli.next()) {
+        if (arg == "--override-compile-option" && let Some(value) <- cli.next()) {
+            args.add("${arg}=${value}")
+        } else {
+            args.add(arg)
+        }
+    }
+    let arguments = args.toArray()
     let host = HOST_TRIPLE
     let requested = env(["STDX_TARGET", "TARGET"]) ?? optionValue(arguments, "--target") ?? ""
     // cjpm canonicalizes WASI triples, but the SDK directories and source sets use short names.
@@ -216,7 +228,76 @@ func invocation(): Invocation {
     }
     let debug = (getVariable("PROFILE") ?? "") == "debug" || arguments.contains("-g")
     return Invocation(if (target.isEmpty()) { host } else { target }, targetDir,
-        if (debug) { "debug" } else { "release" }, !target.isEmpty() && target != host)
+        if (debug) { "debug" } else { "release" }, !target.isEmpty() && target != host, arguments)
+}
+
+// The standalone hook cannot import stdx. Read the single-line option strings used
+// in this manifest, in cjpm's package, target, profile and per-package order.
+func wasiHttpManifestOptions(call: Invocation): ArrayList<String> {
+    let options = ArrayList<String>()
+    if (!exists("cjpm.toml")) {
+        options.add("--cfg build/cfg/wasm")
+        return options
+    }
+    let target = "target.${call.target}"
+    let sections = ["package", target, "${target}.${call.profile}", "package.package-configuration.\"stdx.net.http\""]
+    let values = HashMap<String, String>()
+    var section = ""
+    for (line in String.fromUtf8(File.readFrom("cjpm.toml")).split("\n")) {
+        let text = line.trimAscii()
+        if (text.startsWith("[")) {
+            section = text[1..(text.indexOf("]") ?? text.size)]
+        } else if (sections.contains(section) && let Some(pos) <- text.indexOf("=")) {
+            let key = text[..pos].trimAscii()
+            if (key != "compile-option" && key != "override-compile-option") {
+                continue
+            }
+            let value = text[pos + 1..].trimAscii()
+            let delim = if (value.startsWith("'")) { "'" } else { "\"" }
+            let end = value.lastIndexOf(delim) ?? 0
+            if (!value.startsWith(delim) || end == 0 || value.startsWith(delim + delim + delim)) {
+                throw BuildError("expected a single-line string for ${section}.${key}")
+            }
+            let raw = value[1..end]
+            values["${section}.${key}"] = if (delim == "'") { raw } else {
+                raw.replace("\\\"", "\"").replace("\\\\", "\\")
+            }
+        }
+    }
+    for (key in ["compile-option", "override-compile-option"]) {
+        for (name in sections) {
+            if (let Some(value) <- values.get("${name}.${key}")) {
+                options.add(value)
+            }
+        }
+    }
+    return options
+}
+
+// Keep quoted paths as one argv entry, without invoking a shell.
+func splitCompileOptions(raw: String): ArrayList<String> {
+    var expanded = raw
+    for (entry in Regex("\\$\\{(.*?)\\}").findAll(raw, group: true)) {
+        expanded = expanded.replace(entry.matchString(0), getVariable(entry.matchString(1)) ?? "")
+    }
+    let flags = ArrayList<String>()
+    var quoted = false
+    var word = ""
+    for (ch in expanded.runes()) {
+        if (ch == r'"' && !word.endsWith("\\")) {
+            quoted = !quoted
+        } else if (!quoted && (ch == r' ' || ch == r'\t')) {
+            if (!word.isEmpty()) {
+                flags.add(word)
+                word = ""
+            }
+        } else {
+            word += ch.toString()
+        }
+    }
+    if (quoted) { throw BuildError("unterminated quote in compile-option: ${raw}") }
+    if (!word.isEmpty()) { flags.add(word) }
+    return flags
 }
 
 /* ---------- platform and toolchain ---------- */
@@ -708,7 +789,10 @@ class Staging {
         let triple = if (call.target.startsWith("wasm32-wasi")) {
             "/" + call.target.replace("wasm32-", "wasm32-unknown-")
         } else if (call.cross) { "/" + call.target } else { "" }
-        compiled = "${call.targetDir}${triple}/${call.profile}/stdx"
+        // cjpm places mock below the cross triple, while the staged SDK uses target/mock/<platform>.
+        compiled = if (hasWasiHttp(call.target) && call.arguments.contains("--mock")) {
+            call.targetDir.removeSuffix("/mock") + "${triple}/mock/${call.profile}/stdx"
+        } else { "${call.targetDir}${triple}/${call.profile}/stdx" }
     }
 
     private func copyInto(source: String, directory: String): Unit {
@@ -718,11 +802,33 @@ class Staging {
     // cjpm discovers one directory per package. Compile this leaf from both source
     // directories once cjpm has built stdx.encoding.url, without staging any sources.
     private func buildWasiHttp(): Unit {
-        let arguments = ArrayList<String>(["--target=" + call.target, "--cfg", "build/cfg/wasm",
+        let arguments = ArrayList<String>(["--target=" + call.target, "--no-sub-pkg",
             "--output-type=staticlib", "--import-path", compiled, "-o", "${compiled}/libstdx.net.http.a"])
         if (call.profile == "debug") {
             arguments.add("-g")
         }
+        for (arg in call.arguments) {
+            match (arg) {
+                case "--coverage" | "--mock=on" | "--mock=off" | "--mock=runtime-error" => arguments.add(arg)
+                case "--mock" => arguments.add("--mock=on")
+                case _ => ()
+            }
+        }
+        // OPT_LEVEL defaults to 2 even when cjpm emits no optimization flag.
+        let level = optionValue(call.arguments, "--opt-level")
+        let options = wasiHttpManifestOptions(call)
+        if (let Some(extra) <- optionValue(call.arguments, "--override-compile-option")) {
+            options.add(extra)
+        }
+        for (option in options) {
+            for (flag in splitCompileOptions(option)) {
+                if (level.isSome() && ["-O", "-O0", "-O1", "-O2", "-O3", "-Os", "-Oz"].contains(flag)) {
+                    continue
+                }
+                arguments.add(flag)
+            }
+        }
+        if (let Some(value) <- level) { arguments.add("-O${value}") }
         for (file in ["constants", "exception", "http_body", "http_enum", "http_header", "http_request",
             "http_response", "http_status_code", "message_utils", "str"]) {
             arguments.add("src/stdx/net/http/${file}.cj")

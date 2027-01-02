@@ -349,7 +349,7 @@ if (args[0] === '--version') {
 
 test('Wasm builds select syntax sources and compile WASI HTTP directly from read-only sources', {
   skip: process.platform !== 'linux' || !sdk,
-}, t => {
+}, async t => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'stdx-wasm-syntax-'));
   const http = path.join(cwd, 'src/wasi/net/http');
   let external;
@@ -378,6 +378,16 @@ test('Wasm builds select syntax sources and compile WASI HTTP directly from read
   fs.chmodSync(http, 0o555);
   fs.mkdirSync(path.join(cwd, 'build/packages'), { recursive: true });
   fs.writeFileSync(path.join(cwd, 'build/packages/.gitignore'), '*\n!.gitignore\n');
+  fs.cpSync(path.join(path.dirname(source), 'build/cfg'), path.join(cwd, 'build/cfg'), { recursive: true });
+  fs.writeFileSync(path.join(cwd, 'cjpm.toml'), `[package]
+compile-option = "-Woff=unused"
+[package.package-configuration."stdx.encoding.json"]
+compile-option = "--mock=off"
+[target.wasm32-wasip2]
+compile-option = "--cfg build/cfg/wasm"
+[target.wasm32-wasip3]
+compile-option = "--cfg build/cfg/wasm"
+`);
 
   const fakeSdk = path.join(cwd, 'sdk');
   fs.mkdirSync(fakeSdk, { recursive: true });
@@ -448,10 +458,13 @@ if (args.includes('--output-type=staticlib')) {
     assert.ok(!fs.existsSync(path.join(cwd, 'build/packages/net/http')), `${target} must not stage HTTP sources`);
     if (target === 'wasm32-wasip2' || target === 'wasm32-wasip3') {
       assert.equal(fs.readFileSync(bindings, 'utf8'), `src/${target.split('-')[1]}/net/http/http.c\n`);
-      const compiled = path.join('out', target.replace('wasm32-', 'wasm32-unknown-'), 'release/stdx');
+      const targetRoot = path.join('out', target.replace('wasm32-', 'wasm32-unknown-'));
+      const compiled = path.join(targetRoot, 'release/stdx');
       fs.mkdirSync(path.join(cwd, compiled), { recursive: true });
-      execFileSync(hook, ['post-build'], { cwd, env: { ...baseEnv, STDX_TARGET: target, STDX_TARGET_DIR: 'out',
-        CJPM_CJC: recorder, STDX_AR: path.join(sdk, 'third_party/llvm/bin/llvm-ar') } });
+      const llvm = path.join(sdk, 'third_party/llvm/bin');
+      const env = { ...baseEnv, STDX_TARGET: target, STDX_TARGET_DIR: 'out', CJPM_CJC: recorder,
+        STDX_AR: path.join(llvm, 'llvm-ar') };
+      execFileSync(hook, ['post-build'], { cwd, env });
       const args = JSON.parse(fs.readFileSync(path.join(cwd, 'http-compile')));
       assert.ok(args.includes(`--target=${target}`));
       assert.equal(args[args.indexOf('--import-path') + 1], compiled);
@@ -459,6 +472,56 @@ if (args.includes('--output-type=staticlib')) {
       assert.ok(inputs.includes('src/wasi/net/http/client.cj'));
       assert.equal(inputs.filter(file => file.startsWith('src/stdx/net/http/')).length, 10);
       assert.ok(fs.existsSync(path.join(cwd, 'out', tuple, 'static/stdx/libstdx.net.http.a')));
+      await t.test(`${target} HTTP matches leaf package exports`, {
+        skip: !fs.existsSync(path.join(sdk, 'modules', tuple, 'std/std.core.cjo')),
+      }, () => {
+        const cjc = path.join(sdk, 'bin/cjc');
+        const flags = [`--target=${target}`, '--output-type=staticlib', '--no-sub-pkg', '--cfg', 'build/cfg/wasm'];
+        execFileSync(cjc, [...flags, '-p', 'src/stdx/encoding/url', '-o', `${compiled}/libstdx.encoding.url.a`], { cwd });
+        execFileSync(hook, ['post-build'], { cwd, env: { ...env, CJPM_SDK_ROOT: sdk, CJPM_CJC: cjc } });
+        const reference = fs.mkdtempSync(path.join(cwd, 'leaf-'));
+        execFileSync(cjc, [...flags, '--import-path', compiled, ...inputs, '-o', `${reference}/libstdx.net.http.a`],
+          { cwd, stdio: 'pipe' });
+        const symbols = dir => new Set(execFileSync(path.join(llvm, 'llvm-nm'),
+          ['--extern-only', '--defined-only', '-j', `${dir}/libstdx.net.http.a`], { cwd, encoding: 'utf8' })
+          .split('\n').filter(s => s && !s.endsWith(':')));
+        const size = dir => fs.statSync(path.resolve(cwd, dir, 'stdx.net.http.cjo')).size;
+        const actual = symbols(compiled);
+        const expected = symbols(reference);
+        t.diagnostic(`${target}: ${size(compiled)}/${size(reference)} interface bytes, ${actual.size}/${expected.size} exports`);
+        assert.ok(![...actual].some(s => s.includes('isHttp11')), 'internal isHttp11 must not be exported');
+        assert.deepEqual(actual, expected);
+        // The fixture's native archive is empty, so staging must preserve exactly this set.
+        assert.deepEqual(symbols(`out/${tuple}/static/stdx`), expected);
+        assert.equal(size(compiled), size(reference));
+      });
+      await t.test(`${target} HTTP inherits cjpm compile options`, () => {
+        // The hook reads its parent argv; only the stage name is passed to the hook itself.
+        const record = (...options) => {
+          const dir = path.join(targetRoot, options.includes('--mock') ? 'mock' : '',
+            options.includes('-g') ? 'debug' : 'release', 'stdx');
+          fs.mkdirSync(path.join(cwd, dir), { recursive: true });
+          execFileSync(process.execPath, ['-e', `require('node:child_process').execFileSync('./hook', ['post-build'])`,
+            '--', 'build', ...options], { cwd, env, argv0: 'cjpm' });
+          return JSON.parse(fs.readFileSync(path.join(cwd, 'http-compile')));
+        };
+        const flags = argv => argv.filter(a => /^(-O|-g|--mock|--coverage)/.test(a)).sort();
+        assert.deepEqual(flags(args), []);
+        assert.deepEqual(flags(record('--opt-level', '2', '--coverage')), ['--coverage', '-O2']);
+        const optimized = record('--opt-level', '2', '--mock', '--coverage');
+        assert.deepEqual(flags(optimized), ['--coverage', '--mock=on', '-O2']);
+        assert.ok(optimized.includes('-Woff=unused'));
+        assert.equal(optimized[optimized.indexOf('--cfg') + 1], 'build/cfg/wasm');
+        for (const level of ['0', '1', '3', 's', 'z']) {
+          const debug = record('-g', `--opt-level=${level}`, '--override-compile-option',
+            '-O2 --mock=runtime-error --import-path "extra modules"');
+          assert.deepEqual(flags(debug), ['--mock=runtime-error', `-O${level}`, '-g']);
+          assert.ok(debug.includes('extra modules'));
+        }
+        assert.deepEqual(flags(record('--override-compile-option=--mock=off -Os')), ['--mock=off', '-Os']);
+        assert.deepEqual(flags(record('--override-compile-option', '--mock=off')), ['--mock=off']);
+        assert.deepEqual(flags(record('--mock=runtime-error')), ['--mock=runtime-error']);
+      });
       execFileSync(hook, ['pre-clean'], { cwd, env: baseEnv });
       assert.deepEqual(fs.readdirSync(path.join(cwd, 'build/packages')), ['.gitignore']);
       assert.deepEqual(fs.readFileSync(client), fs.readFileSync(path.join(repoSrc, 'wasi/net/http/client.cj')));
