@@ -15,6 +15,7 @@
 
 #include <locale.h>
 #include <math.h>
+#include <stdbool.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -56,74 +57,62 @@ static NumericLocale GetNumericLocale(void)
 }
 #endif
 
-// POSIX needs the previous locale for restoration; Windows takes the C locale explicitly.
-static NumericLocale BeginNumericLocale(void)
+// Never probe a mutable global locale: it can change before the conversion.
+static bool BeginNumericLocale(NumericLocale* loc)
 {
 #if defined(_WIN32)
-    return GetNumericLocale();
+    *loc = GetNumericLocale();
+    return *loc != NULL;
 #elif defined(__unix__) || defined(__APPLE__)
-    NumericLocale loc = GetNumericLocale();
-    return loc == NULL ? NULL : uselocale(loc);
+    NumericLocale numeric = GetNumericLocale();
+    // Save the previous thread locale for restoration, including LC_GLOBAL_LOCALE.
+    return numeric != NULL && (*loc = uselocale(numeric)) != NULL;
+#elif defined(__wasi__)
+    // wasi-libc has a fixed decimal point and needs no thread locale.
+    *loc = NULL;
+    return true;
 #else
-    return NULL;
+    (void)loc;
+    return false;
 #endif
 }
 
 static void EndNumericLocale(NumericLocale loc)
 {
 #if defined(__unix__) || defined(__APPLE__)
-    if (loc != NULL) {
-        uselocale(loc);
-    }
+    uselocale(loc);
 #else
     (void)loc;
 #endif
-}
-
-static char DecimalPoint(NumericLocale loc)
-{
-#if defined(_WIN32) || defined(__unix__) || defined(__APPLE__)
-    if (loc == NULL) {
-        // Probe the thread's radix without localeconv's shared storage. Reject
-        // separators that cannot be translated in place in the private buffer.
-        char probe[4];
-        return snprintf(probe, sizeof(probe), "%.1f", 1.0) == 3 ? probe[1] : '\0';
-    }
-#else
-    (void)loc;
-#endif
-    return '.';
 }
 
 static double ParseDecimal(const char* text, char** end, NumericLocale loc)
 {
 #if defined(_WIN32)
-    if (loc != NULL) {
-        return _strtod_l(text, end, loc);
-    }
+    return _strtod_l(text, end, loc);
 #else
     (void)loc;
-#endif
     return strtod(text, end);
+#endif
 }
 
 static int PrintDecimal(char* text, size_t size, int digits, double num, NumericLocale loc)
 {
 #if defined(_WIN32)
-    if (loc != NULL) {
-        return _snprintf_l(text, size, "%.*g", loc, digits, num);
-    }
+    return _snprintf_l(text, size, "%.*g", loc, digits, num);
 #else
     (void)loc;
-#endif
     return snprintf(text, size, "%.*g", digits, num);
+#endif
 }
 
 static int64_t FormatFloat(uint8_t* buffer, int64_t capacity, double num)
 {
     char tmp[32];
-    NumericLocale loc = BeginNumericLocale();
-    char point = DecimalPoint(loc);
+    NumericLocale loc;
+    if (!BeginNumericLocale(&loc)) {
+        return -1;
+    }
     int len = PrintDecimal(tmp, sizeof(tmp), 15, num, loc);
     if (len > 0 && (size_t)len < sizeof(tmp)) {
         char* end = NULL;
@@ -133,14 +122,8 @@ static int64_t FormatFloat(uint8_t* buffer, int64_t capacity, double num)
         }
     }
     EndNumericLocale(loc);
-    if (point == '\0' || len <= 0 || (size_t)len >= sizeof(tmp)) {
+    if (len <= 0 || (size_t)len >= sizeof(tmp)) {
         return -1;
-    }
-    if (point != '.') {
-        char* radix = strchr(tmp, point);
-        if (radix != NULL) {
-            *radix = '.';
-        }
     }
     if (len <= capacity) {
         memcpy(buffer, tmp, (size_t)len);

@@ -86,22 +86,15 @@ double CJ_JSON_ParseFloat64(const uint8_t* data, int64_t start, int64_t end)
 
     memcpy(temp, data + start, (size_t)len);
     temp[len] = '\0';
-    char* endptr = NULL;
-    NumericLocale loc = BeginNumericLocale();
-    char point = DecimalPoint(loc);
+    NumericLocale loc;
     double result = HUGE_VAL;
-    if (point != '\0' && (point == '.' || strchr(temp, point) == NULL)) {
-        if (point != '.') {
-            char* radix = strchr(temp, '.');
-            if (radix != NULL) {
-                *radix = point;
-            }
-        }
+    if (BeginNumericLocale(&loc)) {
+        char* endptr = NULL;
         result = ParseDecimal(temp, &endptr, loc);
-    }
-    EndNumericLocale(loc);
-    if (endptr != temp + len) {
-        result = HUGE_VAL;
+        EndNumericLocale(loc);
+        if (endptr != temp + len) {
+            result = HUGE_VAL;
+        }
     }
     if (temp != stackTemp) {
         free(temp);

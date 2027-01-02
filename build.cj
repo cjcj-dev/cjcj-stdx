@@ -225,6 +225,10 @@ func isWasm(target: String): Bool {
     target.startsWith("wasm32")
 }
 
+func hasWasiHttp(target: String): Bool {
+    target == "wasm32-wasip2" || target == "wasm32-wasip3"
+}
+
 func isApple(target: String): Bool {
     target.contains("apple")
 }
@@ -711,6 +715,22 @@ class Staging {
         copy(source, to: "${directory}/${Path(source).fileName}", overwrite: true)
     }
 
+    // cjpm discovers one directory per package. Compile this leaf from both source
+    // directories once cjpm has built stdx.encoding.url, without staging any sources.
+    private func buildWasiHttp(): Unit {
+        let arguments = ArrayList<String>(["--target=" + call.target, "--cfg", "build/cfg/wasm",
+            "--output-type=staticlib", "--import-path", compiled, "-o", "${compiled}/libstdx.net.http.a"])
+        if (call.profile == "debug") {
+            arguments.add("-g")
+        }
+        for (file in ["constants", "exception", "http_body", "http_enum", "http_header", "http_request",
+            "http_response", "http_status_code", "message_utils", "str"]) {
+            arguments.add("src/stdx/net/http/${file}.cj")
+        }
+        arguments.add("src/wasi/net/http/client.cj")
+        runChecked(compilerPath(), arguments.toArray())
+    }
+
     // Applications link only the archives of the packages they import, so each package archive
     // carries the native objects it calls.
     private func nativeArchives(name: String): Array<String> {
@@ -965,6 +985,9 @@ class Staging {
         if (!exists(compiled)) {
             throw BuildError("missing compiled stdx: ${compiled}")
         }
+        if (hasWasiHttp(call.target)) {
+            buildWasiHttp()
+        }
         let suffix = sharedSuffix(call.target)
         let staticDir = root + "/static/stdx"
         let strongDir = root + "/static-static-link-extern/stdx"
@@ -1094,7 +1117,6 @@ func copyPackage(pkg: String, target: String): Unit {
 }
 
 // cjpm scans every subpackage of src-dir; package.exclude only filters bundles.
-// Component targets share the HTTP client; nativeUnits selects the host binding.
 func preparePackages(target: String): Unit {
     cleanPackages()
     if (!isWasm(target)) {
@@ -1112,16 +1134,8 @@ func preparePackages(target: String): Unit {
     if (target != "wasm32-js") {
         packages.add(all: ["compress/tar", "unittest/data"])
     }
-    if (target == "wasm32-wasip2" || target == "wasm32-wasip3") {
+    if (hasWasiHttp(target)) {
         packages.add("net")
-        let http = PACKAGE_ROOT + "/net/http"
-        ensureDirectory(http)
-        // cjpm discovers one directory per package. Link the shared sources into that view.
-        for (file in ["constants", "exception", "http_body", "http_enum", "http_header", "http_request",
-            "http_response", "http_status_code", "message_utils", "str"]) {
-            HardLink.create("${http}/${file}.cj", to: "src/stdx/net/http/${file}.cj")
-        }
-        HardLink.create("${http}/client.cj", to: "src/wasi/net/http/client.cj")
     }
     for (pkg in packages) {
         copyPackage(pkg, target)

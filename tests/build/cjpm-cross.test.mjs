@@ -47,7 +47,7 @@ test('JSON FFI archives link together under --whole-archive', {
   }
 });
 
-test('JSON numbers stay decimal-point based when newlocale fails', {
+test('JSON rejects conversions when newlocale fails even if another thread changes LC_NUMERIC', {
   skip: process.platform !== 'linux' || !fs.existsSync('/usr/share/i18n/locales/de_DE'),
 }, t => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'stdx-json-locale-'));
@@ -55,7 +55,8 @@ test('JSON numbers stay decimal-point based when newlocale fails', {
   const native = path.join(path.dirname(source), 'src/stdx/encoding/json/native');
   execFileSync('localedef', ['--no-archive', '-i', 'de_DE', '-f', 'UTF-8', path.join(cwd, 'de_DE.UTF-8')]);
   execFileSync('cc', ['-I', native, path.join(native, 'json_number.c'), path.join(native, '../stream/native/utils.c'),
-    fileURLToPath(new URL('json_locale_test.c', import.meta.url)), '-Wl,--wrap=newlocale', '-o', 'locale-test'], { cwd });
+    fileURLToPath(new URL('json_locale_test.c', import.meta.url)), '-pthread', '-Wl,--wrap=newlocale,--wrap=snprintf',
+    '-o', 'locale-test'], { cwd });
   execFileSync('./locale-test', [], { cwd, env: { ...process.env, LOCPATH: cwd } });
 });
 
@@ -346,16 +347,35 @@ if (args[0] === '--version') {
   }
 });
 
-test('preparePackages gates syntax on wasm std.ast.cjo availability and swaps parser_fs for wasm32-js', {
+test('Wasm builds select syntax sources and compile WASI HTTP directly from read-only sources', {
   skip: process.platform !== 'linux' || !sdk,
 }, t => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'stdx-wasm-syntax-'));
-  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const http = path.join(cwd, 'src/wasi/net/http');
+  let external;
+  t.after(() => {
+    if (fs.existsSync(http)) fs.chmodSync(http, 0o755);
+    if (external) fs.rmSync(external, { recursive: true, force: true });
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
   const hook = path.join(cwd, 'hook');
   execFileSync(path.join(sdk, 'bin/cjc'), [source, '-o', hook], { cwd });
 
   const repoSrc = fileURLToPath(new URL('../../src', import.meta.url));
-  fs.cpSync(repoSrc, path.join(cwd, 'src'), { recursive: true });
+  fs.cpSync(repoSrc, path.join(cwd, 'src'), { recursive: true,
+    filter: file => file !== path.join(repoSrc, 'wasi/net/http') });
+  // Put the client on another filesystem when tmpfs is available.
+  if (fs.existsSync('/dev/shm') && fs.statSync('/dev/shm').dev !== fs.statSync(cwd).dev) {
+    external = fs.mkdtempSync('/dev/shm/stdx-http-');
+    fs.symlinkSync(external, http);
+    assert.notEqual(fs.statSync(http).dev, fs.statSync(cwd).dev);
+  } else {
+    fs.mkdirSync(http);
+  }
+  const client = path.join(http, 'client.cj');
+  fs.copyFileSync(path.join(repoSrc, 'wasi/net/http/client.cj'), client);
+  fs.chmodSync(client, 0o444);
+  fs.chmodSync(http, 0o555);
   fs.mkdirSync(path.join(cwd, 'build/packages'), { recursive: true });
   fs.writeFileSync(path.join(cwd, 'build/packages/.gitignore'), '*\n!.gitignore\n');
 
@@ -376,7 +396,12 @@ test('preparePackages gates syntax on wasm std.ast.cjo availability and swaps pa
 const fs = require('node:fs');
 const path = require('node:path');
 const args = process.argv.slice(2);
-if (args[0] === '--version') {
+if (args.includes('--output-type=staticlib')) {
+  fs.writeFileSync('http-compile', JSON.stringify(args));
+  const out = args[args.indexOf('-o') + 1];
+  fs.writeFileSync(out, '!<arch>\\n');
+  fs.writeFileSync(path.join(path.dirname(out), 'stdx.net.http.cjo'), 'http');
+} else if (args[0] === '--version') {
   console.log('clang');
 } else if (args.includes('-E')) {
   console.log('#define OPENSSL_VERSION_MAJOR 3');
@@ -413,24 +438,33 @@ if (args[0] === '--version') {
   ];
 
   // Without modules/<tuple>/std/std.ast.cjo, wasm targets omit syntax while keeping other packages.
-  for (const [target] of wasmTuples) {
+  for (const [target, tuple] of wasmTuples) {
     const bindings = path.join(cwd, 'http-bindings');
     fs.rmSync(bindings, { force: true });
     execFileSync(hook, ['pre-build'], { cwd, env: { ...baseEnv, STDX_TARGET: target } });
     assert.ok(!fs.existsSync(syntaxDir), `${target} must omit build/packages/syntax without std.ast.cjo`);
     assert.ok(fs.existsSync(path.join(cwd, 'build/packages/encoding/json')),
       `${target} must still stage encoding/json`);
-    const client = path.join(cwd, 'build/packages/net/http/client.cj');
+    assert.ok(!fs.existsSync(path.join(cwd, 'build/packages/net/http')), `${target} must not stage HTTP sources`);
     if (target === 'wasm32-wasip2' || target === 'wasm32-wasip3') {
-      assert.ok(fs.existsSync(client));
-      for (const file of fs.readdirSync(path.dirname(client))) {
-        const original = path.join(cwd, 'src', file === 'client.cj' ? 'wasi' : 'stdx', 'net/http', file);
-        assert.equal(fs.statSync(path.join(path.dirname(client), file)).ino, fs.statSync(original).ino,
-          `${target} must use ${file} directly`);
-      }
       assert.equal(fs.readFileSync(bindings, 'utf8'), `src/${target.split('-')[1]}/net/http/http.c\n`);
+      const compiled = path.join('out', target.replace('wasm32-', 'wasm32-unknown-'), 'release/stdx');
+      fs.mkdirSync(path.join(cwd, compiled), { recursive: true });
+      execFileSync(hook, ['post-build'], { cwd, env: { ...baseEnv, STDX_TARGET: target, STDX_TARGET_DIR: 'out',
+        CJPM_CJC: recorder, STDX_AR: path.join(sdk, 'third_party/llvm/bin/llvm-ar') } });
+      const args = JSON.parse(fs.readFileSync(path.join(cwd, 'http-compile')));
+      assert.ok(args.includes(`--target=${target}`));
+      assert.equal(args[args.indexOf('--import-path') + 1], compiled);
+      const inputs = args.filter(arg => arg.endsWith('.cj'));
+      assert.ok(inputs.includes('src/wasi/net/http/client.cj'));
+      assert.equal(inputs.filter(file => file.startsWith('src/stdx/net/http/')).length, 10);
+      assert.ok(fs.existsSync(path.join(cwd, 'out', tuple, 'static/stdx/libstdx.net.http.a')));
+      execFileSync(hook, ['pre-clean'], { cwd, env: baseEnv });
+      assert.deepEqual(fs.readdirSync(path.join(cwd, 'build/packages')), ['.gitignore']);
+      assert.deepEqual(fs.readFileSync(client), fs.readFileSync(path.join(repoSrc, 'wasi/net/http/client.cj')));
+      assert.equal(fs.statSync(client).mode & 0o777, 0o444);
     } else {
-      assert.ok(!fs.existsSync(client) && !fs.existsSync(bindings), `${target} must omit WASI HTTP`);
+      assert.ok(!fs.existsSync(bindings), `${target} must omit WASI HTTP`);
     }
   }
 
