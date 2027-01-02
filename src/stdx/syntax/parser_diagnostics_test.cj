@@ -199,6 +199,11 @@ class ParserDiagnosticsTest {
         @Expect(problemsOf("match { case _ + 1 => 1 }"), ["1:14-1:15 unexpected '_' wildcard"])
         @Expect(problemsOf("_.x + _.y"),
             ["1:1-1:2 unexpected '_' wildcard", "1:7-1:8 unexpected '_' wildcard"])
+        for (text in ["_.0", "_ { 1 }"]) {
+            let result = parseText(text)
+            @Expect(result.node.isNone())
+            @Expect(describe(result.diags), ["1:1-1:2 unexpected '_' wildcard"])
+        }
     }
 
     @TestCase
@@ -206,6 +211,11 @@ class ParserDiagnosticsTest {
         for (text in ["_ = 1", "(_, a) = (1, 2)", "let _ = 1", "f(_ = 1)", "match (a) { case _ => 1 }",
             "match { case a => 1 case _ => 2 }", "_", "(_, a)"]) {
             @Expect(textOf(text), text)
+        }
+        for (text in ["_", "(_, a)"]) {
+            let result = parseText(text)
+            @Expect(describe(result.diags), Array<String>())
+            @Expect(result.node.getOrThrow().toString(), text)
         }
         @Expect(textOf("func f() { _ = a.x }"), "func f() { _ = a.x }")
     }

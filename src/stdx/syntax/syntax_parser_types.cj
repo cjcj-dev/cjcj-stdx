@@ -546,7 +546,9 @@ extend SyntaxParser {
             } else if (seeExpression()) {
                 let expr = parseExpression()
                 // On its own, a fragment such as '(_, a)' is the left side of an assignment.
-                allowWildcards(expr)
+                if (atEnd()) {
+                    allowWildcards(expr)
+                }
                 expr
             } else {
                 None

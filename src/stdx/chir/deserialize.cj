@@ -32,14 +32,8 @@ public func deserializePackage(root: CPointer<UInt8>, length: Int64): Package {
     return pkg
 }
 
-// The model's own constructors and factories reject operands they cannot accept with general
-// exceptions. Inside the decoder such an operand can only come from the buffer.
 private func decodePackage(pkgBuf: Array<UInt8>): Package {
-    try {
-        return deserializePackage(CHIRFormat_CHIRPackage(CHIRWireTable.root(pkgBuf)))
-    } catch (e: IllegalArgumentException | IndexOutOfBoundsException | NoneValueException) {
-        throw CHIRException("Malformed CHIR package: ${e}")
-    }
+    return deserializePackage(CHIRFormat_CHIRPackage(CHIRWireTable.root(pkgBuf)))
 }
 
 private func deserializePackage(pkgFormat: CHIRFormat_CHIRPackage): Package {
@@ -651,6 +645,7 @@ class CHIRDeserializerImpl {
         if (let Some(v) <- tryGetValueAs<Function>(parameterFormat.GetOwnedFunc())) {
             param = Parameter(ty, "", v)
         } else if (let Some(v) <- tryGetExpressionAs<Lambda>(parameterFormat.GetOwnedLambda())) {
+            let _ = requiredField(v._result)
             param = Parameter(ty, "", v)
         } else {
             throw CHIRException("Parameter must have an owning function or lambda.")
@@ -669,7 +664,7 @@ class CHIRDeserializerImpl {
         // LocalVar is created automatically when the associated expression is created
         // We just need to get it from the expression's result
         let expr = getExpression(localVarFormat.GetAssociatedExpr())
-        let localVar = expr.result
+        let localVar = requiredField(expr._result)
         localVar._srcCodeName = localVarFormat.GetSrcCodeIdentifier()
         if (localVarFormat.GetIsRetVal()) {
             localVar._isRetValue = true
@@ -824,7 +819,11 @@ class CHIRDeserializerImpl {
                 configValue(requiredField(parameterFormat.GetBase()), parameter)
             case CHIRFormat_ValueElem.ValueElem_RUNELITERAL =>
                 let runeLiteralFormat = requiredField(pkgFormat.GetValuesAsRuneLiteral(id - 1))
-                let runeLiteral = RuneLiteral.get(Rune(runeLiteralFormat.GetVal()))
+                let code = runeLiteralFormat.GetVal()
+                if (code > 0x10FFFFu32 || (code >= 0xD800u32 && code <= 0xDFFFu32)) {
+                    throw CHIRException("Invalid Rune literal code point: ${code}")
+                }
+                let runeLiteral = RuneLiteral.get(Rune(code))
                 id2Value[id] = runeLiteral
                 configValue(literalBase(runeLiteralFormat.GetBase()), runeLiteral)
             case CHIRFormat_ValueElem.ValueElem_STRINGLITERAL =>
@@ -939,11 +938,17 @@ class CHIRDeserializerImpl {
                         requiredField(baseFormat.GetAnnosAsIsCapturedClassInCC(index)).GetValue())
                 case CHIRFormat_Annotation.Annotation_ENUMCASEINDEX =>
                     let caseIndex = requiredField(baseFormat.GetAnnosAsEnumCaseIndex(index)).GetIndex()
+                    if (caseIndex < -1) {
+                        throw CHIRException("Invalid EnumCaseIndex annotation value: ${caseIndex}")
+                    }
                     if (caseIndex != -1) {
                         base.setAnno<EnumCaseIndex, Option<UInt64>>(Some(UInt64(caseIndex)))
                     }
                 case CHIRFormat_Annotation.Annotation_VIRMETHODOFFSET =>
                     let offset = requiredField(baseFormat.GetAnnosAsVirMethodOffset(index)).GetOffset()
+                    if (offset < -1) {
+                        throw CHIRException("Invalid VirMethodOffset annotation value: ${offset}")
+                    }
                     if (offset != -1) {
                         base.setAnno<VirMethodOffset, Option<UInt64>>(Some(UInt64(offset)))
                     }
@@ -989,8 +994,9 @@ class CHIRDeserializerImpl {
         // Nested default-value funcs stay Lambda until closure conversion.
         // The reverse edge points at the Lambda result LocalVar, same as compiler SetParamDftValHostParam.
         if (let Some(v) <- tryGetValueAs<Parameter>(buffer.GetParamDftValHostParam())) {
+            let result = requiredField(lambda._result)
             lambda._paramDftValHostParam = v
-            v._paramDftValFunc = lambda.result
+            v._paramDftValFunc = result
         }
         // Instantiated nested local func points at the generic Lambda (exprs id).
         if (let Some(v) <- tryGetExpressionAs<Lambda>(buffer.GetGenericDecl())) {
