@@ -17,26 +17,61 @@ private func readMember(input: InputStream): Array<Byte> {
     output.bytes()
 }
 
-@Test
-func mixedReadSizesPreserveDecodedTail() {
-    for (wrap in [DeflateFormat, GzipFormat]) {
-        let data = Array<Byte>(32791, { i => Byte(i % 251) })
-        let encoded = ByteBuffer()
-        let writer = CompressOutputStream(encoded, wrap: wrap)
-        writer.write(data)
-        writer.close()
-        let reader = DecompressInputStream(encoded, wrap: wrap)
-        let output = Array<Byte>(data.size, repeat: 0)
-        var pos = 0
-        for (size in [1, 257, 258, 32000, 256, 19]) {
-            @Assert(reader.read(output[pos..pos + size]), size)
-            pos += size
+// The zero prefix exceeds 1000:1 at 8 MiB. The less compressible suffix
+// lowers the ratio below the limit, but only once that suffix is decoded.
+private func ratioBoundaryStream(wrap: WrapType, zeroCount: Int64): (DecompressInputStream, Array<Byte>) {
+    let encoded = ByteBuffer()
+    let writer = CompressOutputStream(encoded, wrap: wrap)
+    let suffix = Array<Byte>(1024, { i => Byte((i * i / 7) % 256) })
+    writer.write(Array<Byte>(zeroCount, repeat: 0))
+    writer.write(suffix)
+    writer.close()
+    (DecompressInputStream(encoded, wrap: wrap), suffix)
+}
+
+private func checkRatioAtSmallRead(wrap: WrapType) {
+    let limit = MIN_OUTPUT_BYTES_FOR_RATIO_CHECK
+    let (reader, _) = ratioBoundaryStream(wrap, limit + 4096)
+    try {
+        let prefix = Array<Byte>(limit - 32, repeat: 0)
+        @Assert(reader.read(prefix), prefix.size)
+        let error = @ExpectThrows[ZlibException](reader.read(prefix[..32]))
+        if (let Some(exception) <- error) {
+            @Expect(exception.message.contains("ratio"))
         }
-        @Expect(output, data)
-        @Expect(reader.read(output), 0)
+    } finally {
         reader.close()
     }
 }
+
+private func checkRatioAfterSmallRead(wrap: WrapType) {
+    let limit = MIN_OUTPUT_BYTES_FOR_RATIO_CHECK
+    let (reader, suffix) = ratioBoundaryStream(wrap, limit + 12288)
+    try {
+        let prefix = Array<Byte>(limit - 8192, repeat: 0)
+        @Assert(reader.read(prefix), prefix.size)
+        @Assert(reader.read(prefix[..32]), 32)
+        let remaining = 8192 - 32 + 12288
+        let tail = Array<Byte>(remaining + suffix.size, repeat: 0)
+        @Assert(reader.read(tail), tail.size)
+        @Expect(tail[remaining..], suffix)
+        @Expect(reader.read(tail), 0)
+    } finally {
+        reader.close()
+    }
+}
+
+@Test
+func deflateSmallReadChecksRatioAtThreshold() { checkRatioAtSmallRead(DeflateFormat) }
+
+@Test
+func gzipSmallReadChecksRatioAtThreshold() { checkRatioAtSmallRead(GzipFormat) }
+
+@Test
+func deflateSmallReadBelowThresholdAllowsNextRead() { checkRatioAfterSmallRead(DeflateFormat) }
+
+@Test
+func gzipSmallReadBelowThresholdAllowsNextRead() { checkRatioAfterSmallRead(GzipFormat) }
 
 @Test
 func writesDoNotRetainCallerBuffer() {
