@@ -11,12 +11,14 @@ func testOpenSSLVersionMacro(): Unit {
     try {
         Directory.create(root.join("openssl"))
         let header = root.join("openssl/opensslv.h")
-        File.writeTo(header, "# define\tOPENSSL_VERSION_MAJOR\t3 /* release */\n".toArray())
-        @Expect(hasOpenSSL3(tools, root.toString()))
-        for (invalid in ["#define OPENSSL_VERSION_MAJOR  30", "// OPENSSL_VERSION_MAJOR  3",
+        for (major in [3, 4]) {
+            File.writeTo(header, "# define\tOPENSSL_VERSION_MAJOR\t${major} /* release */\n".toArray())
+            @Expect(hasSupportedOpenSSL(tools, root.toString()))
+        }
+        for (invalid in ["#define OPENSSL_VERSION_MAJOR  2", "// OPENSSL_VERSION_MAJOR  3",
             "#define NOT_OPENSSL_VERSION_MAJOR  3", "#if 0\n#define OPENSSL_VERSION_MAJOR  3\n#endif"]) {
             File.writeTo(header, (invalid + "\n").toArray())
-            @Expect(!hasOpenSSL3(tools, root.toString()))
+            @Expect(!hasSupportedOpenSSL(tools, root.toString()))
         }
     } finally {
         remove(root, recursive: true)
