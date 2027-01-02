@@ -1,192 +1,74 @@
-# 仓颉编程语言 stdx
+# cjcj-stdx
 
-[English](README.md) · [API 参考](doc/summary_cjnative.md) · [包列表](doc/libs_stdx/libs_overview.md#包列表)
+[English](README.md) · [API 参考手册](doc/summary_cjnative.md) · [cjcj.dev](https://cjcj.dev) · [cjcj-docs](https://github.com/cjcj-dev/cjcj-docs)
 
-`stdx` 是仓颉的扩展库，提供 HTTP、TLS、压缩、编解码、密码学、日志、并发和测试等功能。
+[cjcj-dev/cjcj-stdx](https://github.com/cjcj-dev/cjcj-stdx) 是 [cjcj](https://github.com/cjcj-dev/cjcj) 的仓颉扩展库。仓颉程序通过 `stdx` 包使用 HTTP、TLS、密码学、压缩、编解码、序列化、日志、并发和测试等功能。
 
-![stdx 架构图](figures/stdx_Architecture_Diagram_zh.png)
+## 在 Linux x86-64 上构建
 
-## 目录结构
+加载 cjcj SDK 环境，安装 Clang、`llvm-ar` 等归档工具、Git 和 OpenSSL 3 开发头文件。在仓库根目录执行：
 
-- `src/` 包含 stdx 源码及 WASI 平台实现。
-- `build/` 和 `third_party/` 包含构建脚本、工具链配置和第三方依赖的构建规则。
-- `src/stdx/` 各包中的 `*_test.cj` 包含单元测试。`tests/` 包含构建、模式、原生 ABI 和 WASI 检查。
-- `doc/` 和 `figures/` 包含参考文档和架构图。
-
-## 编译构建
-
-请使用与本仓库匹配的仓颉 SDK。不同版本间的 API 和 ABI 可能不兼容。
-
-### Linux x86_64
-
-安装 Clang 和 OpenSSL 3 开发包后，在仓库根目录运行 `cjpm build`：
-
-```bash
-source /path/to/cangjie/envsetup.sh
+```sh
 cjpm build
 ```
 
-[build.cj](build.cj) 编译原生代码，并在仓颉包构建完成后把 SDK 目录写入 `target/linux_x86_64_cjnative/`：`static/stdx`、`static-static-link-extern/stdx` 和 `dynamic/stdx`。可用以下环境变量调整输入：
+在 cjpm 编译仓颉包之前，[build.cj](build.cj) 会构建原生库，并将目标平台所需的源码复制到 `build/packages/`。编译完成后，脚本将 SDK 文件放入 `target/linux_x86_64_cjnative/`。
 
-| 变量 | 用途 |
+| 目录 | 适用场景 |
 | --- | --- |
-| `OPENSSL_INCLUDE_DIR`、`OPENSSL_ROOT_DIR` | OpenSSL 3 头文件。未设置时依次查找 pkg-config 和标准路径 |
-| `STDX_ZLIB_SOURCE_DIR` | 只读 zlib 源码目录。仅当未设置且 `third_party/zlib` 不存在时，构建才会用 git 获取固定版本到该目录。 |
-| `STDX_CC`、`STDX_CXX`、`STDX_AR` | 原生工具链。未设置时使用 `CC`、`CXX`、`AR`，然后是 clang |
-| `STDX_SYSROOT` | 交叉构建的 sysroot |
-| `STDX_TARGET`、`STDX_TARGET_DIR` | 无法从 cjpm 命令行读取时（Windows 上总是如此）指定目标三元组和输出目录 |
+| `static/stdx` | 默认静态库。优先使用已链接的 OpenSSL 符号，必要时在运行时加载动态库。在 Linux 上使用该回退机制时，请在应用的 `compile-option` 中加入 `-ldl`。 |
+| `static-static-link-extern/stdx` | 静态库，运行时不再查找 OpenSSL。链接时将配套的 `libssl.a` 和 `libcrypto.a` 放在引用它们的 stdx 静态库之后。 |
+| `dynamic/stdx` | 动态库。运行时需确保加载器能找到 stdx 及所需的 OpenSSL 动态库。 |
 
-### 交叉构建
+通过 `OPENSSL_INCLUDE_DIR` 或 `OPENSSL_ROOT_DIR` 指定自定义的 OpenSSL 安装位置。使用本地 zlib 源码时，设置 `STDX_ZLIB_SOURCE_DIR`。否则构建脚本会使用 `third_party/zlib/`，目录不存在时通过 Git 获取指定版本的源码。
 
-`build.cj` 会按 Linux、macOS、Windows、OpenHarmony 和 WASI 三元组选择源文件和编译选项，例如 `cjpm build --target wasm32-wasi`。HTTP 测试的宿主环境要求见 [WASI 0.2](tests/wasip2/README.md) 和 [WASI 0.3](tests/wasip3/README.md)。
+## 使用 stdx
 
-### 测试
-
-在仓库根目录运行 `cjpm test`。构建脚本会将各包的源码复制到 `build/packages`，修改测试时请编辑 `src/stdx` 中的原文件。运行 `node scripts/check-public-api.mjs` 核对公开声明。合约词法标记工具和两个编译器插件不在 cjpm 自动发现的包树中，单独测试的方法见[英文说明](README.md#tests)。
-
-### 使用 cjpm
-
-使用 cjpm 构建 stdx 时，只有 `stdx.encoding.json` 包使用了 local mode 语法并开启该模式。由于编译器不允许同时开启 local mode 和 mock，即使执行 `cjpm build --mock` 或 `cjpm test`，cjpm 也会使用 `--mock=off` 编译该包。因此，其他包中的类仍可被 mock，`stdx.encoding.json` 中的类无法被 mock。
-
-## 使用指导
-
-### 导入 stdx
-
-运行 `cjc --version` 查看目标平台。在应用的 `cjpm.toml` 中填写对应的目标平台和动态库或静态库目录。以下示例使用 Windows x86_64 动态库。
-
-```toml
-[target.x86_64-w64-mingw32.bin-dependencies]
-  path-option = ["D:\\cangjiestdx\\windows_x86_64_cjnative\\dynamic\\stdx"]
-```
-
-> **说明：**
->
-> - `cjpm.toml` 是仓颉包管理工具 CJPM 的配置文件，详情请参见《仓颉编程语言工具使用指南》。
-> - Windows、Linux、macOS 的配置方式相同。
-> - macOS 使用 stdx 可能弹出未知来源或者无法检测是否包含恶意软件等弹框，可以在解压 stdx 后，终端执行 `xattr -dr com.apple.quarantine <stdx 解压路径> &> /dev/null || true` 来移除隔离属性。例如：`xattr -dr com.apple.quarantine ~/Downloads/darwin_x86_64_cjnative/ &> /dev/null || true`
-> - 如果导入 `stdx` 的静态库并使用 crypto、net 包：`Windows` 需要在 `compile-option` 里额外添加 `-lcrypt32`。
-> - 使用 `stdx` 动态二进制（`.so`/`.dll`）时，OpenSSL 会通过运行时加载方式解析：类 Unix 使用 `dlopen/dlsym`，Windows 使用 `LoadLibrary/GetProcAddress`；此时即使应用侧以静态方式链接 OpenSSL（`.a`/`.lib`），也不会被该运行时解析路径直接使用。
-> - `Linux` 下默认静态 `stdx` 使用 OpenSSL 解析 `auto` 模式：优先直连 OpenSSL 符号，必要时才回退到 `dlopen/dlsym`；如果可能走回退路径，需要额外添加 `-ldl`。
-> - 对默认 `auto` 静态库以静态方式链接 OpenSSL（`.a`）时，只有在需要强制把 `libssl.a` 和 `libcrypto.a` 拉入最终可执行文件时才需要使用 `--whole-archive`；否则回退路径仍可能尝试加载系统的 `libssl/libcrypto`。
-> - 对 `static-static-link-extern/stdx`，不应默认使用 `--whole-archive` 或 `-force_load`。请将 OpenSSL 静态归档输入（`libssl.a` 和 `libcrypto.a`）放在引用它们的 `stdx` 静态库之后，由链接器按需拉入对象。
-> - 在交叉编译的场景下，如果有自行开发宏包的需求，且需要依赖 stdx 实现宏包中的业务逻辑，那么除了目标运行平台以外，还需要配置本地开发平台的 stdx 路径。
-
-**默认 `static/stdx` auto 解析示例**: 通过 `cjpm.toml` 或实际构建命令配置好 `stdx` 静态库路径后，将 `STATIC_OPENSSL_DIR` 设置为 OpenSSL 静态库所在目录。以下命令只展示 OpenSSL 静态归档链接参数，并会强制将 OpenSSL 静态归档拉入最终可执行文件。
-
-```bash
-export STATIC_OPENSSL_DIR=/path/to/openssl/lib
-
-# GNU ld
-cjc main.cj \
-    --link-option "-Bstatic" \
-    --link-option "--whole-archive" \
-    --link-option "${STATIC_OPENSSL_DIR}/libssl.a" \
-    --link-option "${STATIC_OPENSSL_DIR}/libcrypto.a" \
-    --link-option "--no-whole-archive" \
-    --link-option "-Bdynamic"
-
-# Apple ld64
-cjc main.cj \
-    --link-option "-force_load" \
-    --link-option "${STATIC_OPENSSL_DIR}/libssl.a" \
-    --link-option "-force_load" \
-    --link-option "${STATIC_OPENSSL_DIR}/libcrypto.a"
-```
-
-对 `static-static-link-extern/stdx`，通过 `cjpm.toml` 或实际构建命令配置好 `stdx` 静态库路径后，正常提供 OpenSSL 静态归档即可。以下命令只展示 OpenSSL 静态归档链接参数：
-
-```bash
-export STATIC_OPENSSL_DIR=/path/to/openssl/lib
-
-cjc main.cj \
-    --link-option "${STATIC_OPENSSL_DIR}/libssl.a" \
-    --link-option "${STATIC_OPENSSL_DIR}/libcrypto.a"
-```
-
-### 已安装二进制目录
-
-以下以 Linux/cjnative 平台下已安装的 `stdx` 为例，说明其产物目录结构。
-
-- `dynamic/stdx`：动态库及相关运行时产物
-- `static/stdx`：默认静态库和 FFI 归档
-- `static-static-link-extern/stdx`：对外静态链接使用的静态库目录
-
-### OpenSSL 静态链接目录
-
-已安装静态产物通过目录来区分两种 OpenSSL 链接方式：
-
-- `static/stdx`：默认静态库目录
-- `static-static-link-extern/stdx`：对外静态链接使用的静态库目录
-
-主要差异如下：
-
-- `static/stdx` 中的库在必要时可能回退到运行时 OpenSSL 加载。
-- `static-static-link-extern/stdx` 中的库不走 `dlopen/dlsym` 回退，也不依赖运行时的系统 OpenSSL 发现逻辑。
-- 使用 `static-static-link-extern/stdx` 时，最终应用链接阶段必须显式提供所需的 `libssl.a` 和 `libcrypto.a`。
-- 如果提供的 OpenSSL 静态归档缺少 `stdx` 所需符号，会在最终链接阶段直接失败，而不是在运行时回退。
-
-版本提醒：
-
-- `stdx` 依赖 `OpenSSL 3.x`。如果 OpenSSL 版本过低，可能缺少所需符号，导致构建失败或运行时报错。
-- 不要在编译、链接和运行阶段混用不同大版本的 OpenSSL。例如，使用 OpenSSL 3 头文件编译，但在链接或运行时接入 OpenSSL 1.1，可能导致符号缺失、ABI 不匹配或未定义行为。
-- 使用 `static-static-link-extern/stdx` 时，请确保 `libssl.a` 和 `libcrypto.a` 来自同一次 OpenSSL 构建和同一个版本。
-- 使用 `dynamic/stdx` 或 `static/stdx` 中的库时，请确保运行时加载的 `libssl` 和 `libcrypto` 来自同一 OpenSSL 版本系列。
-
-处理策略：
-
-- 如果 OpenSSL 版本过低，先升级到完整的 OpenSSL 3.x 版本，再重新构建或重新链接应用。
-- 如果编译期头文件、链接期静态库、运行期动态库不属于同一版本系列，请统一替换为同一套 OpenSSL 安装产物。
-- 如果使用 `static-static-link-extern/stdx`，请清理旧的链接输入，并使用同一版本、同一次构建产出的 `libssl.a` 和 `libcrypto.a` 重新链接。
-- 使用 `static-static-link-extern/stdx` 时，最终链接阶段需要由用户提供当前参与链接的 `stdx` 静态库所依赖的 OpenSSL 符号。
-- 如果在 `static-static-link-extern/stdx` 场景下使用了裁剪版 OpenSSL 静态库，并且最终链接报缺少 OpenSSL 符号，说明当前参与链接的这部分 `stdx` 仍然需要这些符号。
-- 不要只根据应用代码直接使用的 OpenSSL 符号来决定裁剪范围；还应检查当前参与链接的 `stdx` 静态库是否仍然引用了其他 OpenSSL 符号。
-- 不建议通过手工编写空实现来绕过这类链接错误。空实现只能让链接通过，不能保证运行时语义正确，可能导致资源泄漏、状态损坏、功能错误或安全问题，请开发者慎重考虑此行为。
-- 如果使用 `dynamic/stdx` 或 `static/stdx`，请从运行时搜索路径中移除冲突的旧版 `libssl` 和 `libcrypto`，只保留目标 OpenSSL 3.x 动态库可见。
-- 如果遇到缺符号错误，先确认实际参与链接或实际被加载的库文件，再检查这些文件的版本和架构是否一致。
-
-受该区分影响的典型 OpenSSL 相关静态库包括：
-
-- `libstdx.crypto.digest.a`
-- `libstdx.crypto.keys.a`
-- `libstdx.crypto.crypto.a`
-- `libstdx.crypto.x509.a`
-- `libstdx.net.tls.a`
-
-当你希望 OpenSSL 依赖边界固定、且不接受运行时回退行为时，应使用 `static-static-link-extern/stdx` 这一套静态库。在这种模式下，OpenSSL 静态库目录由应用侧现有链接参数控制，例如 `-L`、`link-option`。
-
-### Linux 静态链接示例
-
-在应用的 `cjpm.toml` 中配置静态库目录，将示例路径替换为本机安装路径。使用默认的 OpenSSL 动态加载回退机制时，请在现有的 `[package]` 配置中为 `compile-option` 添加 `-ldl`。
+在应用的 `cjpm.toml` 中配置目标平台对应的库目录。以下示例假定应用目录与 `cjcj-stdx` 目录位于同一父目录中：
 
 ```toml
 [target.x86_64-unknown-linux-gnu.bin-dependencies]
-  path-option = ["/path/to/cangjie-stdx/target/linux_x86_64_cjnative/static/stdx"]
+  path-option = ["../cjcj-stdx/target/linux_x86_64_cjnative/static/stdx"]
 ```
 
-以下示例从 `stdx.net.http` 导入 `ServerBuilder`，在本机的 `http://127.0.0.1:8080/index` 提供服务。
+按 `stdx` 包名导入所需的函数。例如，以下程序输出 `636a`：
 
 ```cangjie
-package test
+package example
 
-import stdx.net.http.ServerBuilder
+import stdx.encoding.hex.toHexString
 
 main() {
-    let server = ServerBuilder().addr("127.0.0.1").port(8080).build()
-    server.distributor.register("/index", {ctx =>
-        ctx.responseBuilder.body("Hello 仓颉!")
-    })
-    server.serve()
+    println(toHexString([0x63u8, 0x6au8]))
 }
 ```
 
-### 配置 stdx 源码依赖
+## 交叉编译
 
-除了集成 stdx 二进制外，stdx 目前支持源码依赖，详细使用见 [源码集成指导](./doc/libs_stdx/source_code_dependency.md)
+选用包含目标平台标准库和运行时的 SDK，执行 `cjpm build --target <triple>`。通过 `STDX_CC`、`STDX_CXX`、`STDX_AR` 和 `STDX_SYSROOT` 指定原生工具链和系统根目录。也可设置 `STDX_TARGET` 和 `STDX_TARGET_DIR`，覆盖构建脚本自动识别的目标三元组和输出目录。
 
-## License 许可
+| 平台 | 目标配置 |
+| --- | --- |
+| Linux、macOS、Windows | [cjpm.toml](cjpm.toml) 为 Linux 和 macOS 配置了 x86-64 与 AArch64 目标，为 Windows 配置了 x86-64 MinGW 目标。 |
+| OpenHarmony（OHOS） | 使用 `aarch64-linux-ohos` 或 `x86_64-linux-ohos`，并设置 `DEVECO_CANGJIE_HOME` 和 `DEVECO_OH_NATIVE_HOME`。 |
+| Android | `build.cj` 将 Android 三元组映射到 `linux_android_<arch>_cjnative`。`cjpm.toml` 未预设 Android 目标，需显式提供目标三元组、NDK 工具链和系统根目录。 |
+| Wasm32 | `wasm32-wasi`、`wasm32-wasip2`、`wasm32-wasip3` 和 `wasm32-js` 只构建部分包的静态库。[WASI 0.2](tests/wasip2/README.md) 和 [WASI 0.3](tests/wasip3/README.md) 还提供 HTTP 客户端。 |
 
-请参阅[项目许可证](LICENSE)。
+## 源码与测试
 
-## 参与贡献
+| 路径 | 内容 |
+| --- | --- |
+| [src/stdx/](src/stdx/) | 包源码、原生绑定和 `*_test.cj` 单元测试。请修改这里的源文件，`build/packages/` 中的副本由构建脚本生成。 |
+| [src/wasi/](src/wasi/)、[src/wasip2/](src/wasip2/)、[src/wasip3/](src/wasip3/) | 共用的 HTTP 客户端及各 WASI 目标的绑定 |
+| [build/](build/) | 目标平台配置和构建模块 |
+| [api/](api/) | 公开 API 基线与新增声明，由 [check-public-api.mjs](scripts/check-public-api.mjs) 核对 |
+| [tests/](tests/) | 构建、CHIR、原生类型宽度和 WASI HTTP 测试 |
+| [doc/](doc/)、[figures/](figures/) | API 手册和架构图 |
 
-欢迎开发者们提供任何形式的贡献，包括但不限于代码、文档、issue 等。
+运行 `cjpm test` 执行包测试，运行 `node scripts/check-public-api.mjs` 核对公开声明与 API 记录。`stdx.encoding.json` 使用局部内存管理（Local Mode），因此包配置在测试构建中也会禁用 mock。
+
+cjpm 不会自动发现合约词法标记工具和切面插件。在 Linux x86-64 上完成构建后，可按[单独测试命令](README.md#source-and-tests)验证这些组件。
+
+## 许可
+
+[Apache License 2.0 及运行时库例外条款](LICENSE) · [文档：CC BY 4.0](doc/LICENSE)
