@@ -920,7 +920,7 @@ class Staging {
     }
 
     private func linkSyntaxCore(runtime: String, suffix: String, arguments: ArrayList<String>): Unit {
-        if (exists("${runtime}/libcangjie-cjsyntax${suffix}")) {
+        if (env(["CJCJ_SYNTAXCORE_SRC"]).isNone() && exists("${runtime}/libcangjie-cjsyntax${suffix}")) {
             arguments.add("-lcangjie-cjsyntax")
             return
         }

@@ -86,17 +86,25 @@ class LosslessBuilder {
     let tree: GreenTree
     let holes = HashMap<Int64, ParseResult>()
     let positions: SourcePositions
+    let sink: DiagnosticSink
+    let textInput: Bool
     let wildcards: ArrayList<ParsedWildcardExpr>
     var minus: ?ParsedToken = None
 
-    init(result: ParseResult, positions: SourcePositions,
+    init(result: ParseResult, positions: SourcePositions, sink: DiagnosticSink, textInput: Bool,
         wildcards!: ArrayList<ParsedWildcardExpr> = ArrayList<ParsedWildcardExpr>()) {
         this.positions = positions
+        this.sink = sink
+        this.textInput = textInput
         this.wildcards = wildcards
         tree = GreenTree(result, positions)
         for (hole in result.interpolations) {
             holes.add(hole.stream.span(0).begin - 2, hole)
         }
+    }
+
+    func nestedBuilder(result: ParseResult): LosslessBuilder {
+        LosslessBuilder(result, positions, sink, textInput, wildcards: wildcards)
     }
 
     prop tokens: ArrayList<ParsedToken> {

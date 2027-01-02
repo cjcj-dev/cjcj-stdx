@@ -53,7 +53,7 @@ func renderToken(token: Token): String {
     match (token.kind) {
         case STRING_LITERAL | SINGLE_QUOTED_STRING_LITERAL => if (token.isSingleQuote) { "'${text}'" } else { "\"${text}\"" }
         case JSTRING_LITERAL => "J\"${text}\""
-        case RUNE_LITERAL => "r'${text}'"
+        case RUNE_LITERAL => if (token.isSingleQuote) { "r'${text}'" } else { "r\"${text}\"" }
         case RUNE_BYTE_LITERAL => if (text.startsWith("b'")) {
             text
         } else {

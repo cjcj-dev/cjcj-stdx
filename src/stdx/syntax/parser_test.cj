@@ -104,6 +104,47 @@ class NewlineAndUnsupportedNodesTest {
 @Test
 class PublicParseApisTest {
     @TestCase
+    func fragmentAcceptsTrailingSeparators(): Unit {
+        for (refresh in [true, false]) {
+            for (suffix in [";;", ";\n;\n;"]) {
+                let ref = parseTokens(cangjieLex("Foo<Int64>" + suffix), refreshPos: refresh).node.getOrThrow()
+                @Expect(ref is SymbolRef)
+                @Expect(ref.toString(), if (refresh) { "Foo < Int64 >" } else { "Foo<Int64>" })
+                let wildcard = parseTokens(cangjieLex("_" + suffix), refreshPos: refresh).node.getOrThrow()
+                @Expect(wildcard is WildcardPattern)
+                @Expect(wildcard.toString(), "_")
+            }
+            @ExpectThrows[UnsupportedException](parseTokens(cangjieLex("Foo<Int64>;;x"), refreshPos: refresh))
+        }
+    }
+
+    @TestCase
+    func runeTokensKeepTheirQuotes(): Unit {
+        for (text in ["r\"'\"", "r\"a\"", "r'a'"]) {
+            for (refresh in [true, false]) {
+                let result = parseTokens(cangjieLex(text), refreshPos: refresh)
+                @Expect(result.diags.size, 0)
+                @Expect(result.node.getOrThrow().toString(), text)
+            }
+        }
+    }
+
+    @TestCase
+    func asmOptionsAreOrdinaryCallArguments(): Unit {
+        for (text in ["asm(\"nop\", options(nostack))", "asm(\"\${name}\", options(nostack),)"]) {
+            for (result in [parseText(text), parseTokens(cangjieLex(text), refreshPos: false)]) {
+                @Expect(result.diags.size, 0)
+                let call = (result.node.getOrThrow() as CallExpr).getOrThrow()
+                @Expect(call.callee.toString(), "asm")
+                @Assert(call.arguments.size, 2)
+                @Expect(call.arguments[1].value is CallExpr)
+                @Expect(call.arguments[1].value.toString(), "options(nostack)")
+                @Expect(call.toString(), text)
+            }
+        }
+    }
+
+    @TestCase
     func separatedGenericClosersPreservePositions(): Unit {
         let text = "foo<Bar<Baz> > (x)"
         let result = parseTokens(cangjieLex(text), refreshPos: false)

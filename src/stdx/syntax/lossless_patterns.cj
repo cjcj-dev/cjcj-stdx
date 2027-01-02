@@ -168,7 +168,7 @@ extend LosslessBuilder {
     func interpolation(piece: StringPiece, hole: ParseResult): ParsedExpr {
         let result = ParsedInterpolationExpr()
         result.dollarPos = piece.begin
-        let nested = LosslessBuilder(hole, positions, wildcards: wildcards)
+        let nested = nestedBuilder(hole)
         let block = ParsedBlock()
         block.leftCurlPos = piece.begin.shift(1)
         block.rightCurlPos = piece.end.shift(-1)

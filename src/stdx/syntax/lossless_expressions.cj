@@ -8,6 +8,7 @@
 
 package stdx.syntax
 
+import cjsyntax.{EntryPoint, ParserOptions, parse as parseCore}
 import cjsyntax.SyntaxKind as Green
 import cjsyntax.TokenKind as K
 import std.collection.*
@@ -48,6 +49,7 @@ extend LosslessBuilder {
         match (item.kind) {
             case Green.Literal => literalExpr(item)
             case Green.Reference => reference(item)
+            case Green.InlineAsm => inlineAsm(item)
             case Green.Binary => binary(item)
             case Green.Assignment => assignment(item)
             case Green.Cast => cast(item)
@@ -130,11 +132,7 @@ extend LosslessBuilder {
             result.kind = primitiveCode(name)
             return span(result, item)
         }
-        let result = ParsedRefExpr()
-        let target = ParsedReference()
-        target.identifier = name.value
-        target.identifierPos = name.pos
-        result.ref = target
+        let result = namedReference(name)
         result.isThis = name.isKind(K.THIS)
         result.isSuper = name.isKind(K.SUPER)
         if (cursor.seesNode) {
@@ -143,6 +141,46 @@ extend LosslessBuilder {
             result.typeArguments = arguments
             result.rightAnglePos = right
         }
+        span(result, item)
+    }
+
+    func namedReference(name: ParsedToken): ParsedRefExpr {
+        let result = ParsedRefExpr()
+        let target = ParsedReference()
+        target.identifier = name.value
+        target.identifierPos = name.pos
+        result.ref = target
+        range(result, name.pos, name.end)
+    }
+
+    // The public tree represents asm as a call. The core leaves templates and option
+    // groups opaque, so read their expressions from the original stream.
+    func inlineAsm(item: GreenItem): ParsedExpr {
+        let cursor = GreenCursor(item.items)
+        let result = ParsedCallExpr()
+        result.baseFunc = namedReference(cursor.token())
+        result.leftParenPos = cursor.position(K.LPAREN)
+        let args = ArrayList<?ParsedFuncArg>()
+        let stream = tree.result.stream
+        while (!cursor.see(K.RPAREN)) {
+            let part = cursor.take()
+            let arg = ParsedFuncArg()
+            let first = part.first.getOrThrow()
+            if (!part.isNode && first.pieces.isEmpty()) {
+                arg.expr = literal(first)
+            } else {
+                let parsed = parseCore(stream, EntryPoint.Expression,
+                    options: ParserOptions(effects: true, startFrom: stream.ordinal(first.row)))
+                DiagnosticTranslator(parsed, positions, sink, textInput).report()
+                if (sink.hasError) { return span(ParsedExpr(), item) }
+                let nested = nestedBuilder(parsed)
+                arg.expr = nested.expr(nested.top.items[0])
+            }
+            if (let Some(comma) <- cursor.accept(K.COMMA)) { arg.commaPos = comma.pos }
+            args.add(span(arg, part))
+        }
+        result.args = args.toArray()
+        result.rightParenPos = cursor.position(K.RPAREN)
         span(result, item)
     }
 
@@ -302,7 +340,11 @@ extend LosslessBuilder {
             return span(result, item)
         }
         let callee = postfix(target)
-        if (callee is ParsedPrimitiveTypeExpr && cursor.rest == 2) {
+        if (callee is ParsedPrimitiveTypeExpr) {
+            if (cursor.rest != 2) {
+                sink.error(left, suffix.end, "expected one expression in type conversion", "expected one expression here")
+                return span(ParsedExpr(), item)
+            }
             let result = ParsedTypeConvExpr()
             result.typeNode = primitive(target.first.getOrThrow())
             result.leftParenPos = left

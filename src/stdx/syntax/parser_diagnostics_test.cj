@@ -42,6 +42,56 @@ private func textOf(text: String): String {
 
 @Test
 class ParserDiagnosticsTest {
+    private func expectInvalidExpression(text: String): Unit {
+        for (result in [parseText(text), parseTokens(cangjieLex(text))]) {
+            @Expect(result.node.isNone())
+            @Expect(result.diags.size, 1)
+        }
+    }
+
+    @TestCase
+    func primitiveTypesCannotStandAloneAsExpressions(): Unit {
+        for (text in ["Int64", "let x = Int64", "let x = Int64 + 1", "f(Bool)", "(Int64) -> Int64",
+            "Int64()", "Int64(1, 2)", "\"\${Int64}\""]) {
+            expectInvalidExpression(text)
+        }
+        @Expect(problemsOf("let x = Int64"), ["1:9-1:14 expected expression after '=', found keyword 'Int64'"])
+    }
+
+    @TestCase
+    func valueArrayExpressionsRequireConstruction(): Unit {
+        for (text in ["VArray<Int64, $3>", "f(VArray<Int64, $3>)", "VArray<Int64, $3>.size"]) {
+            expectInvalidExpression(text)
+        }
+        @Expect(problemsOf("VArray<Int64, $3>.size"), ["1:18-1:19 expected '(', found '.'"])
+    }
+
+    @TestCase
+    func invalidArrayInitializerInFileAndPackage(): Unit {
+        let dir = Directory.createTemp(".")
+        try {
+            let path = dir.join("sample.cj")
+            File.writeTo(path, "let x = VArray<Int64, $3>".toArray())
+            let file = parseFile(path.toString())
+            let pkg = parsePackage(dir.toString())
+            @Expect(file.node.isNone())
+            @Expect(file.diags.size, 1)
+            @Expect(pkg.node.isNone())
+            @Expect(describe(pkg.diags), describe(file.diags))
+        } finally {
+            remove(dir, recursive: true)
+        }
+    }
+
+    @TestCase
+    func asmOperandsAreNotCallArguments(): Unit {
+        for (text in ["asm(\"nop\", in(reg) x)", "asm(\"nop\", options(Int64))",
+            "asm(\"nop\", options(VArray<Int64, $3>))"]) {
+            expectInvalidExpression(text)
+        }
+        @Expect(problemsOf("asm(\"nop\", in(reg) x)"), ["1:12-1:14 expected expression after ',', found keyword 'in'"])
+    }
+
     @TestCase
     func malformedInterpolation(): Unit {
         for (text in ["\"\${x", "\"\${", "\"\${x}"]) {

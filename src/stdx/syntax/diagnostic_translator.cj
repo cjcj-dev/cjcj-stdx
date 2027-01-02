@@ -89,12 +89,25 @@ class DiagnosticTranslator {
 
     private func finishNode(node: OpenNode): Unit {
         match (node.kind) {
+            case Green.VArrayType =>
+                // Only a reference in expression position needs a constructor argument list.
+                if (let Green.Reference <- open[open.size - 1].kind && !isTypeHead(last, allowMember: false)) {
+                    expected("'('", following(last))
+                }
             case Green.Annotation => annotationEnd = last
             case Green.Parameter where node.misplaced =>
                 sink.error(beginOf(following(node.previous)), endOf(last), "unnamed parameters must come before named parameters", "")
             case _ => ()
         }
         finished = node.kind
+    }
+
+    private func isTypeHead(row: Int64, allowMember!: Bool): Bool {
+        match (owner()) {
+            case Green.Call => stream.kind(following(row)) == K.LPAREN
+            case Green.Member => allowMember && stream.kind(following(row)) == K.DOT
+            case _ => false
+        }
     }
 
     private func visit(row: Int64): Unit {
@@ -106,6 +119,20 @@ class DiagnosticTranslator {
             return
         }
         let node = open[open.size - 1]
+        match (node.kind) {
+            case Green.Reference where kind.code >= K.INT8.code && kind.code <= K.UNIT.code =>
+                // A primitive is a conversion head or a member qualifier, never a value.
+                if (!isTypeHead(row, allowMember: true)) {
+                    if (last >= 0 && (stream.kind(last) == K.LPAREN || stream.kind(last) == K.COMMA)) {
+                        expectedAfter("expression", "after '${stream.raw(last)}'", row, explained: false)
+                    } else {
+                        missingExpression(row)
+                    }
+                }
+            case Green.AsmOperand where last == node.previous && last >= 0 =>
+                expectedAfter("expression", "after ','", row, explained: false)
+            case _ => ()
+        }
         if (kind == K.LPAREN || kind == K.LSQUARE || kind == K.LCURL) {
             node.opener = row
         }

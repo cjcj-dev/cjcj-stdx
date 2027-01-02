@@ -67,7 +67,12 @@ class SourceParser {
         if (!cursor.seesNode) { return None }
         let node = builder.node(cursor.take())
         while (cursor.see(K.SEMI)) { cursor.take() }
-        complete = !cursor.more && result.nextInputOrdinal == stream.ordinal(stream.size - 1)
+        // Expression consumes at most one semicolon. Only separators may remain after it.
+        var end = stream.size - 1
+        while (end > 0 && (TokenSpec.trivia(stream.kind(end - 1)) || stream.kind(end - 1) == K.SEMI)) {
+            end--
+        }
+        complete = !cursor.more && result.nextInputOrdinal >= stream.ordinal(end)
         if (let Some(expr) <- (node as ParsedExpr) && complete) {
             LosslessBuilder.allowWildcards(expr)
         }
@@ -119,7 +124,7 @@ class SourceParser {
         DiagnosticTranslator(result, positions, sink, input.isNone()).report()
         // Recovery tokens may lack closing delimiters. Only complete trees can be emitted.
         if (sink.hasError) { return None }
-        let builder = LosslessBuilder(result, positions)
+        let builder = LosslessBuilder(result, positions, sink, input.isNone())
         tokens.add(all: builder.tokens)
         builder
     }

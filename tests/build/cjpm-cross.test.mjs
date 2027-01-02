@@ -100,7 +100,7 @@ done
 
 test('cross staging selects target archives and scopes the fuzz exception', {
   skip: process.platform !== 'linux' || !sdk,
-}, t => {
+}, async t => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'stdx-cross-'));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
   const hook = path.join(cwd, 'hook');
@@ -200,8 +200,7 @@ else if (args.includes('--package')) {
   }
   const syntaxArchive = `out/${env.STDX_TARGET}/release/stdx/libstdx.syntax.a`;
   put(syntaxArchive, archive);
-  for (const shared of [false, true]) {
-    if (shared) put(`runtime/lib/${linux}/libcangjie-cjsyntax.so`);
+  function checkSyntaxLink(shared) {
     fs.unlinkSync(path.join(cwd, 'links'));
     post();
     const commands = fs.readFileSync(path.join(cwd, 'links'), 'utf8').trim().split('\n').map(JSON.parse);
@@ -211,7 +210,17 @@ else if (args.includes('--package')) {
     assert.equal(syntax.includes('-Wl,--exclude-libs,libcangjie-cjsyntax.a'), !shared);
     assert.equal(syntax.includes(`${linuxNative}/static/libcangjie-cjsyntax.a`), !shared);
     assert.ok(syntax.includes('-Wl,-rpath,$ORIGIN'));
+    const staged = `out/${linux}/static/stdx/libstdx.syntax.a`;
+    assert.equal(execFileSync(env.STDX_AR, ['t', staged], { cwd, encoding: 'utf8' }).trim(), 'core.o');
   }
+  checkSyntaxLink(false);
+  put(`runtime/lib/${linux}/libcangjie-cjsyntax.so`);
+  checkSyntaxLink(true);
+  await t.test('CJCJ_SYNTAXCORE_SRC overrides the SDK shared library for stdx.syntax', () => {
+    env.CJCJ_SYNTAXCORE_SRC = path.join(cwd, 'core');
+    checkSyntaxLink(false);
+  });
+  delete env.CJCJ_SYNTAXCORE_SRC;
   env.STDX_TARGET = 'aarch64-apple-darwin';
   fs.unlinkSync(path.join(cwd, native, 'static-strong/libstdx.net.tlsFFI.a'));
   const missing = spawnSync(hook, ['post-build'], { cwd, env, encoding: 'utf8' });
