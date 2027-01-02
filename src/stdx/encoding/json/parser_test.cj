@@ -30,6 +30,22 @@ func stringEscapesAcrossWordBoundaries() {
 }
 
 @Test
+func escapeRunsWithUtf8AndControlBytes() {
+    for (size in 0..64) {
+        let prefix = "x" * size
+        let suffix = "\u{00e9}" * 16
+        let raw = prefix + "&\u{7f}\n\"\\\u{1}" + suffix
+        let escaped = "\\u007f\\n\\\"\\\\\\u0001"
+        let value = JsonString(raw)
+        @Expect(value.toString(), "\"${prefix}\\u0026${escaped}${suffix}\"")
+        let text = value.toStringWithoutEscaping()
+        @Expect(text, "\"${prefix}&${escaped}${suffix}\"")
+        @Expect(JsonTape.parse(text).root().asString(), raw)
+        @ExpectThrows[JsonException](JsonTape.parse("\"${prefix}\u{1}${suffix}\""))
+    }
+}
+
+@Test
 func controlCharacterAfterEscapeHasSourcePosition() {
     let error = @ExpectThrows[JsonException](JsonValue.fromStr("\"first\\t\nsecond\""))
     let message = error.getOrThrow().message

@@ -18,6 +18,8 @@ import stdx.log.*
 private let idleBufsReleaseDelay = Duration.millisecond * 50
 private const BODY_WINDOW = 16 * 1024
 
+foreign func memmove(dst: CPointer<Byte>, src: CPointer<Byte>, count: UIntNative): CPointer<Byte>
+
 // A slot owns its pointer until an atomic exchange transfers ownership to
 // exactly one caller. No linked-list ABA, unbounded queue or GC finalizer.
 // At most 256 4 KiB windows and 64 16 KiB body windows survive a burst.
@@ -127,12 +129,7 @@ class NativeBuf {
         }
         let src = ptr
         let larger = takeWindow(max(size * 2, required))
-        let dst = larger.ptr
-        unsafe {
-            for (i in 0..used) {
-                dst.write(i, src.read(i))
-            }
-        }
+        unsafe { memmove(larger.ptr, src, UIntNative(used)) }
         return larger
     }
 
@@ -140,7 +137,14 @@ class NativeBuf {
         if (offset < 0 || src.size > size - offset) {
             throw IndexOutOfBoundsException()
         }
-        unsafe { copyNative(ptr + offset, src) }
+        let dst = ptr
+        if (!src.isEmpty()) {
+            unsafe {
+                let data = acquireArrayRawData(src)
+                memmove(dst + offset, data.pointer, UIntNative(src.size))
+                releaseArrayRawData(data)
+            }
+        }
     }
 
     func copyFromNative(offset: Int64, src: NativeBuf, srcOffset: Int64, len: Int64): Unit {
@@ -149,34 +153,7 @@ class NativeBuf {
         }
         let baseDst = ptr
         let baseSrc = src.ptr
-        var i = 0
-        unsafe {
-            let dstPtr = baseDst + offset
-            let srcPtr = baseSrc + srcOffset
-            while (i <= len - 8) {
-                let b0 = srcPtr.read(i)
-                let b1 = srcPtr.read(i + 1)
-                let b2 = srcPtr.read(i + 2)
-                let b3 = srcPtr.read(i + 3)
-                let b4 = srcPtr.read(i + 4)
-                let b5 = srcPtr.read(i + 5)
-                let b6 = srcPtr.read(i + 6)
-                let b7 = srcPtr.read(i + 7)
-                dstPtr.write(i, b0)
-                dstPtr.write(i + 1, b1)
-                dstPtr.write(i + 2, b2)
-                dstPtr.write(i + 3, b3)
-                dstPtr.write(i + 4, b4)
-                dstPtr.write(i + 5, b5)
-                dstPtr.write(i + 6, b6)
-                dstPtr.write(i + 7, b7)
-                i += 8
-            }
-            while (i < len) {
-                dstPtr.write(i, srcPtr.read(i))
-                i++
-            }
-        }
+        unsafe { memmove(baseDst + offset, baseSrc + srcOffset, UIntNative(len)) }
     }
 
     // Only the fresh array becomes part of the String. After publication
@@ -198,9 +175,11 @@ class NativeBuf {
             throw IndexOutOfBoundsException()
         }
         let src = ptr
-        unsafe {
-            for (i in 0..dst.size) {
-                dst[i] = src.read(offset + i)
+        if (!dst.isEmpty()) {
+            unsafe {
+                let data = acquireArrayRawData(dst)
+                memmove(data.pointer, src + offset, UIntNative(dst.size))
+                releaseArrayRawData(data)
             }
         }
     }
@@ -274,28 +253,6 @@ private func readSocket(socket: StreamingSocket, dst: Array<Byte>): Int64 {
         }
     }
     socket.read(dst)
-}
-
-private unsafe func copyNative(dst: CPointer<Byte>, data: Array<Byte>): Unit {
-    // Keep the input movable even for large bodies. Copy in groups of
-    // eight without assuming alignment of the second iovec.
-    var i = 0
-    while (i <= data.size - 8) {
-        let (b0, b1, b2, b3) = (data[i], data[i + 1], data[i + 2], data[i + 3])
-        let (b4, b5, b6, b7) = (data[i + 4], data[i + 5], data[i + 6], data[i + 7])
-        dst.write(i, b0)
-        dst.write(i + 1, b1)
-        dst.write(i + 2, b2)
-        dst.write(i + 3, b3)
-        dst.write(i + 4, b4)
-        dst.write(i + 5, b5)
-        dst.write(i + 6, b6)
-        dst.write(i + 7, b7)
-        i += 8
-    }
-    for (tail in i..data.size) {
-        dst.write(tail, data[tail])
-    }
 }
 
 // Zero-copy parsed HTTP/1.1 request head summary produced in a single byte-slice scan.
@@ -935,6 +892,19 @@ class BufferedReader {
         lastMethod = parsed.method
         return (text, parsed.firstSp - parsed.start, parsed.secondSp - parsed.start, parsed.version,
             fields[..parsed.fieldCount])
+    }
+
+    // Leave split or noncanonical terminators untouched for readLine.
+    func tryConsumeCrlf(): Bool {
+        if (remainingData < 2) { return false }
+        let complete = if (let Some(w) <- window) {
+            let p = w.ptr
+            unsafe { p.read(curRead) == CR && p.read(curRead + 1) == LF }
+        } else {
+            buf[curRead] == CR && buf[curRead + 1] == LF
+        }
+        if (complete) { curRead += 2 }
+        return complete
     }
 
     // Commit only a complete, plain HEXDIG line. Up to 15 digits always fit

@@ -136,6 +136,16 @@ struct CHIRWireTable {
 
     func scalars<T>(slot: Int64, width: Int64, decode: (UInt64) -> T): Array<T> {
         let (start, count) = vector(slot, width)
+        // The vector span has already been checked. Decode the common
+        // 32-bit indices without rechecking the span for each element.
+        if (width == 4) {
+            let bytes = data
+            return Array<T>(count, { i =>
+                let at = start + 4 * i
+                decode(UInt64(bytes[at]) | (UInt64(bytes[at + 1]) << 8) |
+                    (UInt64(bytes[at + 2]) << 16) | (UInt64(bytes[at + 3]) << 24))
+            })
+        }
         Array<T>(count, { i => decode(readWord(data, start + width * i, width)) })
     }
 

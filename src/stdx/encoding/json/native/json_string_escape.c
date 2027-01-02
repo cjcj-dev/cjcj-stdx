@@ -62,40 +62,78 @@ static const uint8_t ESCAPE_CODES[256] = {
     ['"'] = '"', ['\\'] = '\\', [127] = 'u'
 };
 
+#if defined(__SSE2__)
+static inline __m128i EscapeLanes(__m128i bytes, bool htmlSafe)
+{
+    __m128i extra = _mm_cmpeq_epi8(bytes, _mm_set1_epi8(127));
+    if (htmlSafe) {
+        extra = _mm_or_si128(extra, _mm_cmpeq_epi8(bytes, _mm_set1_epi8('&')));
+    }
+    return _mm_or_si128(JsonStringStops(bytes), extra);
+}
+#endif
+
 int64_t CJ_JSON_ReplaceEscapeChar(const uint8_t* input, int64_t inputlen, uint8_t* buffer, bool htmlSafe)
 {
-    enum { INLINE_BYTES = 8 };
     static const uint8_t hex[] = "0123456789abcdef";
     uint8_t* out = buffer;
+#if !defined(__SSE2__)
+    enum { INLINE_BYTES = 8 };
     int64_t start = 0;
-    for (int64_t i = 0; i < inputlen; ++i) {
-        uint8_t b = input[i];
-        uint8_t code = (htmlSafe && b == '&') ? 'u' : ESCAPE_CODES[b];
-        if (code == 0) {
-            // Copy short runs inline and batch the rest of a long run.
-            if (i - start < INLINE_BYTES) {
-                *out++ = b;
+#endif
+    int64_t i = 0;
+    while (i < inputlen) {
+        int64_t end = inputlen;
+#if defined(__SSE2__)
+        // Copy clean blocks directly. Process a mixed block just once, even
+        // when every byte needs escaping.
+        if (inputlen - i >= 16) {
+            __m128i bytes = _mm_loadu_si128((const __m128i*)(input + i));
+            if (_mm_movemask_epi8(EscapeLanes(bytes, htmlSafe)) == 0) {
+                _mm_storeu_si128((__m128i*)out, bytes);
+                out += 16;
+                i += 16;
+                continue;
             }
-            continue;
+            end = i + 16;
         }
-        if (i - start > INLINE_BYTES) {
-            memcpy(out, input + start + INLINE_BYTES, (size_t)(i - start - INLINE_BYTES));
-            out += i - start - INLINE_BYTES;
+#endif
+        for (; i < end; ++i) {
+            uint8_t b = input[i];
+            uint8_t code = (htmlSafe && b == '&') ? 'u' : ESCAPE_CODES[b];
+            if (code == 0) {
+#if defined(__SSE2__)
+                *out++ = b;
+#else
+                if (i - start < INLINE_BYTES) {
+                    *out++ = b;
+                }
+#endif
+                continue;
+            }
+#if !defined(__SSE2__)
+            if (i - start > INLINE_BYTES) {
+                memcpy(out, input + start + INLINE_BYTES, (size_t)(i - start - INLINE_BYTES));
+                out += i - start - INLINE_BYTES;
+            }
+            start = i + 1;
+#endif
+            *out++ = '\\';
+            *out++ = code;
+            if (code == 'u') {
+                *out++ = '0';
+                *out++ = '0';
+                *out++ = hex[b >> 4];
+                *out++ = hex[b & 15];
+            }
         }
-        *out++ = '\\';
-        *out++ = code;
-        if (code == 'u') {
-            *out++ = '0';
-            *out++ = '0';
-            *out++ = hex[b >> 4];
-            *out++ = hex[b & 15];
-        }
-        start = i + 1;
     }
+#if !defined(__SSE2__)
     if (inputlen - start > INLINE_BYTES) {
         memcpy(out, input + start + INLINE_BYTES, (size_t)(inputlen - start - INLINE_BYTES));
         out += inputlen - start - INLINE_BYTES;
     }
+#endif
     return out - buffer;
 }
 
@@ -206,33 +244,36 @@ int64_t CJ_JSON_StringEscapeCharNumGet(const uint8_t* input, int64_t strlen, boo
         return 0;
     }
 
-    const uint8_t* inputPointer;
-    int64_t len = strlen;
     int64_t escapeCharacters = 0;
-
-    for (inputPointer = input; len > 0; inputPointer++, len--) {
-        int64_t add = 0;
-        if (*inputPointer == 127) { // ASCII 127 is DEL
-            add = 5;  // 5 is the size need to add
-        } else if ((*inputPointer >= 32) && (*inputPointer != '\"') && (*inputPointer != '\\') && ((!htmlSafe && *inputPointer == '&') || *inputPointer != '&')) {
-            // ASCII code over 32 don't need escape
-            continue;
-        } else {
-            switch (*inputPointer) {
-                case '\r':
-                case '\f':
-                case '\t':
-                case '\b':
-                case '\n':
-                case '\"':
-                case '\\':
-                    add = 1;
-                    break;
-                default:
-                    add = 5; // 5 is the size need to add
-                    break;
+    int64_t i = 0;
+#if defined(__SSE2__)
+    if (strlen <= INT64_MAX / 5) {
+        __m128i sums = _mm_setzero_si128();
+        for (; i <= strlen - 16; i += 16) {
+            __m128i bytes = _mm_loadu_si128((const __m128i*)(input + i));
+            __m128i lanes = EscapeLanes(bytes, htmlSafe);
+            if (_mm_movemask_epi8(lanes) == 0) {
+                continue;
             }
+            // The five short control escapes occupy 8..13 except 11.
+            __m128i delta = _mm_sub_epi8(bytes, _mm_set1_epi8(8));
+            __m128i shortCodes = _mm_cmpeq_epi8(_mm_subs_epu8(delta, _mm_set1_epi8(5)), _mm_setzero_si128());
+            shortCodes = _mm_andnot_si128(_mm_cmpeq_epi8(bytes, _mm_set1_epi8(11)), shortCodes);
+            shortCodes = _mm_or_si128(shortCodes, _mm_cmpeq_epi8(bytes, _mm_set1_epi8('"')));
+            shortCodes = _mm_or_si128(shortCodes, _mm_cmpeq_epi8(bytes, _mm_set1_epi8('\\')));
+            __m128i lengths = _mm_and_si128(lanes, _mm_or_si128(_mm_set1_epi8(1),
+                _mm_andnot_si128(shortCodes, _mm_set1_epi8(4))));
+            sums = _mm_add_epi64(sums, _mm_sad_epu8(lengths, _mm_setzero_si128()));
         }
+        int64_t halves[2];
+        _mm_storeu_si128((__m128i*)halves, sums);
+        escapeCharacters = halves[0] + halves[1];
+    }
+#endif
+    for (; i < strlen; ++i) {
+        uint8_t b = input[i];
+        uint8_t code = (htmlSafe && b == '&') ? 'u' : ESCAPE_CODES[b];
+        int64_t add = code == 'u' ? 5 : (code != 0);
         if (escapeCharacters > INT64_MAX - add) {
             return -1;
         }

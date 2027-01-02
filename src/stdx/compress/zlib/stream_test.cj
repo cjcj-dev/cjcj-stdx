@@ -18,6 +18,27 @@ private func readMember(input: InputStream): Array<Byte> {
 }
 
 @Test
+func mixedReadSizesPreserveDecodedTail() {
+    for (wrap in [DeflateFormat, GzipFormat]) {
+        let data = Array<Byte>(32791, { i => Byte(i % 251) })
+        let encoded = ByteBuffer()
+        let writer = CompressOutputStream(encoded, wrap: wrap)
+        writer.write(data)
+        writer.close()
+        let reader = DecompressInputStream(encoded, wrap: wrap)
+        let output = Array<Byte>(data.size, repeat: 0)
+        var pos = 0
+        for (size in [1, 257, 258, 32000, 256, 19]) {
+            @Assert(reader.read(output[pos..pos + size]), size)
+            pos += size
+        }
+        @Expect(output, data)
+        @Expect(reader.read(output), 0)
+        reader.close()
+    }
+}
+
+@Test
 func writesDoNotRetainCallerBuffer() {
     for (wrap in [DeflateFormat, GzipFormat]) {
         let compressed = ByteBuffer()

@@ -69,7 +69,20 @@ func cleanWordsEnd(raw: Array<Byte>, htmlSafe: Bool): Int64 {
     return i
 }
 
+@When[arch == "x86_64"]
+private const VECTOR_ESCAPE_SCAN = true
+@When[arch != "x86_64"]
+private const VECTOR_ESCAPE_SCAN = false
+
 func countJsonEscapeBytes(raw: Array<Byte>, htmlSafe: Bool): Int64 {
+    if (VECTOR_ESCAPE_SCAN && raw.size >= SWAR_MIN_SIZE) {
+        unsafe {
+            let input = acquireArrayRawData(raw)
+            let extra = CJ_JSON_StringEscapeCharNumGet(input.pointer, raw.size, htmlSafe)
+            releaseArrayRawData(input)
+            return extra
+        }
+    }
     let lengths = if (htmlSafe) { JSON_SAFE_LENGTHS } else { JSON_LENGTHS }
     var extra = 0
     let start = if (raw.size >= SWAR_MIN_SIZE) { cleanWordsEnd(raw, htmlSafe) } else { 0 }

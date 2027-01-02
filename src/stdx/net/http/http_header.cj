@@ -74,7 +74,8 @@ struct RequestFields {
         var pos = start
         for (field in spans) {
             if (Int64(field.id) == id && field.beg < field.last &&
-                (id >= 0 || name == Str(text[pos..Int64(field.colon)]))) {
+                (id >= 0 || (Int64(field.colon) - pos == name.size &&
+                    name == Str(unsafe { text.rawData() }[pos..Int64(field.colon)])))) {
                 return text[Int64(field.beg)..Int64(field.last)]
             }
             pos = Int64(field.end) + 2

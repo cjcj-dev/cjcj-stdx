@@ -349,6 +349,12 @@ public class CompressOutputStream <: OutputStream {
  * Implement an input stream for decompressing data from other input streams.
  */
 public class DecompressInputStream <: InputStream {
+    // zlib's fast decoder requires room for a complete DEFLATE match.
+    private static const MAX_MATCH = 258
+    private var decoded = Array<Byte>()
+    private var decodedStart = 0
+    private var decodedEnd = 0
+
     /* Internal Compressor */
     private var inflater: Inflate
 
@@ -407,13 +413,13 @@ public class DecompressInputStream <: InputStream {
      * or the compressed data ends before the decompression is finished.
      */
     public func read(outBuf: Array<Byte>): Int64 {
-        if (inflater.isFinished() || closed || (!readStarted && readEnd)) {
+        if (closed || (inflater.isFinished() && decodedStart == decodedEnd) || (!readStarted && readEnd)) {
             return 0
         }
         if (outBuf.isEmpty()) {
             throw ZlibException("Buffer for decompressed data cannot be empty.")
         }
-        var outBufCursor = 0
+        var outBufCursor = drainDecoded(outBuf, 0)
         while (outBufCursor < outBuf.size && !inflater.isFinished()) {
             if (inflater.needsInput()) {
                 if (!getInput()) {
@@ -426,16 +432,39 @@ public class DecompressInputStream <: InputStream {
                     inBufCursor += singleInLen
                 }
             }
-            var singleOutLen = min(outBuf.size - outBufCursor, MAX_BUFFER_LENGTH_OUT)
-            let produced = inflater.inflate(outBuf, outBufCursor, singleOutLen, NoFlush)
+            let singleOutLen = min(outBuf.size - outBufCursor, MAX_BUFFER_LENGTH_OUT)
+            let small = singleOutLen < MAX_MATCH
+            let produced = if (small) {
+                if (decoded.isEmpty()) {
+                    decoded = Array<Byte>(DEFAULT_STREAM_BUFFER_SIZE, repeat: 0)
+                }
+                inflater.inflate(decoded, 0, decoded.size, NoFlush)
+            } else {
+                inflater.inflate(outBuf, outBufCursor, singleOutLen, NoFlush)
+            }
             totalInputBytes += inflater.lastInputConsumed
             onOutputProduced(produced)
             if (readEnd && produced == 0) {
                 break
             }
-            outBufCursor += produced
+            if (small) {
+                decodedStart = 0
+                decodedEnd = produced
+                outBufCursor += drainDecoded(outBuf, outBufCursor)
+            } else {
+                outBufCursor += produced
+            }
         }
         return outBufCursor
+    }
+
+    private func drainDecoded(dst: Array<Byte>, offset: Int64): Int64 {
+        let n = min(decodedEnd - decodedStart, dst.size - offset)
+        if (n > 0) {
+            decoded.copyTo(dst, decodedStart, offset, n)
+            decodedStart += n
+        }
+        n
     }
 
     private func getInput(): Bool {

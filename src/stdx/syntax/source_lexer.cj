@@ -75,6 +75,28 @@ class ParsedToken {
     }
 }
 
+// Index punctuation by its first byte, longest spelling first. Keep the
+// spellings in TOKEN_TEXTS so token emission and recognition agree.
+private let symbolsByByte = buildSymbolIndex()
+
+private func buildSymbolIndex(): Array<Array<UInt16>> {
+    let groups = Array<ArrayList<UInt16>>(128, {_ => ArrayList<UInt16>()})
+    let kinds = ArrayList<UInt16>()
+    for (kind in TK_DOT..=TK_EQUAL) {
+        kinds.add(kind)
+    }
+    kinds.add(all: [TK_UPPERBOUND, TK_AT_EXCL, TK_DOUBLE_COLON])
+    for (size in 3..=1 : -1) {
+        for (kind in kinds) {
+            let text = TOKEN_TEXTS[Int64(kind)]
+            if (text.size == size) {
+                groups[Int64(text[0])].add(kind)
+            }
+        }
+    }
+    Array<Array<UInt16>>(groups.size, {i => groups[i].toArray()})
+}
+
 // Converts source text to tokens. Newlines and comments are kept as tokens so that the parser can restore all trivia.
 class SourceLexer {
     /* Macro tokens carry 'exclave' as an identifier, so text made from them must not turn it into a keyword. */
@@ -722,11 +744,10 @@ class SourceLexer {
             return symbol(TK_NOT_IN)
         }
         if (ch < 0x80) {
-            for (size in 3..=1 : -1) {
-                if (at + size <= bytes.size && isAsciiRange(at, at + size)) {
-                    if (let Some(kind) <- symbolKind(slice(at, at + size))) {
-                        return symbol(kind)
-                    }
+            for (kind in symbolsByByte[Int64(ch)]) {
+                let text = TOKEN_TEXTS[Int64(kind)]
+                if (text.size == 1 || (peek(at + 1) == text[1] && (text.size == 2 || peek(at + 2) == text[2]))) {
+                    return symbol(kind)
                 }
             }
         }
@@ -734,15 +755,6 @@ class SourceLexer {
             "unknown start of token: '${charText(begin)}'")
         at += if (let Some((_, size)) <- decode(at)) { size } else { 1 }
         make(TK_ILLEGAL, begin)
-    }
-
-    private func isAsciiRange(begin: Int64, end: Int64): Bool {
-        for (i in begin..end) {
-            if (bytes[i] >= 0x80) {
-                return false
-            }
-        }
-        true
     }
 
     private func scanDollar(): ParsedToken {
@@ -765,19 +777,5 @@ class SourceLexer {
             }
         }
         symbol(TK_DOLLAR)
-    }
-
-    private static func symbolKind(text: String): ?UInt16 {
-        for (kind in 0..=Int64(TK_EQUAL)) {
-            if (TOKEN_TEXTS[kind] == text) {
-                return UInt16(kind)
-            }
-        }
-        match (text) {
-            case "<:" => TK_UPPERBOUND
-            case "@!" => TK_AT_EXCL
-            case "::" => TK_DOUBLE_COLON
-            case _ => None
-        }
     }
 }

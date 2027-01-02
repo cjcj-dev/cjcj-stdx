@@ -135,6 +135,16 @@ static inline int64_t SkipSpace(const uint8_t* data, int64_t pos, int64_t size)
 /* First '"', '\\' or control byte at or after pos. */
 static inline int64_t StringStop(const uint8_t* data, int64_t pos, int64_t size)
 {
+#if defined(__SSE2__)
+    while (pos + 16 <= size) {
+        __m128i bytes = _mm_loadu_si128((const __m128i*)(data + pos));
+        unsigned mask = (unsigned)_mm_movemask_epi8(JsonStringStops(bytes));
+        if (mask != 0) {
+            return pos + __builtin_ctz(mask);
+        }
+        pos += 16;
+    }
+#endif
 #if TAPE_SWAR
     const uint64_t ones = 0x0101010101010101ULL;
     const uint64_t highs = 0x8080808080808080ULL;

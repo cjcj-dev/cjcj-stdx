@@ -89,6 +89,50 @@ private func runMockServer(sock: CountingPipeSocket, handler: (HttpContext) -> U
 }
 
 @Test
+func chunkDelimiterPreservesPartialAndInvalidLines() {
+    let conn = BufferedConn(CountingPipeSocket(["\r\n\r".toArray(), "\nx\r\n\n".toArray()]))
+    let reader = conn.bufferedReader
+    conn.fill()
+    @Expect(reader.tryConsumeCrlf())
+    @Expect(!reader.tryConsumeCrlf())
+    @Expect(conn.readLine(strictCrlf: true).isEmpty())
+    @Expect(!reader.tryConsumeCrlf())
+    @Expect(conn.readLine(strictCrlf: true).toString(), "x")
+    @Expect(!reader.tryConsumeCrlf())
+    let _ = @ExpectThrows[HttpStatusException](conn.readLine(strictCrlf: true))
+}
+
+@Test
+func nativeWindowCopiesRespectOffsets() {
+    let window = NativeBuf(32)
+    try {
+        let bytes = bytesFrom(0, 32)
+        window.copyFrom(1, bytes[3..27])
+        window.copyFromNative(4, window, 1, 24)
+        let dst = Array<Byte>(26, repeat: 0)
+        window.copyTo(4, dst[1..25])
+        @Expect(dst[1..25], bytes[3..27])
+        @Expect(dst[0], 0u8)
+        @Expect(dst[25], 0u8)
+        let _ = @ExpectThrows[IndexOutOfBoundsException](window.copyTo(7, dst))
+    } finally {
+        window.dispose()
+    }
+}
+
+@Test
+func requestFieldsMatchExtensionNamesAtTheirOwnOffsets() {
+    let text = "GET / HTTP/1.1\r\nHost: localhost\r\nX-Longer: a\r\nX-Left: b\r\nX-Test: c\r\n\r\n"
+    let fields = Array<FieldSpan>(4, repeat: FieldSpan(0, 0, 0, 0, -1))
+    let parsed = parseRequestHeadBytes(text.toArray(), 0, text.size, 0, fields).getOrThrow()
+    let headers = HttpHeaders()
+    headers.initRequestFields(RequestFields(text, parsed.secondSp + 11, fields, parsed.headerMask, true))
+    @Expect(headers.getFirst("x-TEST"), Some("c"))
+    @Expect(headers.getFirst("X-Tes").isNone())
+    @Expect(headers.getFirst("HOST"), Some("localhost"))
+}
+
+@Test
 class ResponseCoalescingPipelineTest {
     @TestCase
     func testCoalescedChunkedWithTrailersSingleWrite(): Unit {

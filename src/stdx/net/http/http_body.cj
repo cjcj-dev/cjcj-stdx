@@ -389,6 +389,7 @@ class HttpChunkedBodyProvider <: InputStream & Resource {
     // chunk-data CRLF
     // read CRLF and next chunk-size [ chunk-ext ] CRLF
     private func readNextChunkLine(isReq: Bool) {
+        if (conn.bufferedReader.tryConsumeCrlf()) { return }
         let lf = readLine()
         if (!lf.isEmpty()) {
             if (isReq) {

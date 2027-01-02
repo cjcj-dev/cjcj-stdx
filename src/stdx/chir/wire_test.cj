@@ -30,6 +30,17 @@ private func decodeWire(bytes: Array<UInt8>): Package {
 @Test
 class CHIRWireTest {
     @TestCase
+    func scalarVectorWithHighBytes(): Unit {
+        let builder = CHIRWireBuilder()
+        let words: Array<UInt32> = [0x80abcdef, 0x00ff1234, 0, UInt32.Max]
+        let items = builder.createUInt32Vector(words)
+        builder.beginTable(1)
+        builder.offset(0, items)
+        let table = CHIRWireTable.root(builder.finish(builder.endTable()))
+        @Expect(table.scalars(0, 4, { v => UInt32(v) }) == words)
+    }
+
+    @TestCase
     func shortVtableAndRoundTrip(): Unit {
         let pkg = decodeWire(minimalPackage())
         @Expect(pkg.name, "abc")

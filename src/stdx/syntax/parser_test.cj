@@ -12,6 +12,25 @@ import std.ast.{cangjieLex, Token, TokenKind, Tokens}
 import std.unittest.*
 import std.unittest.testmacro.*
 
+@Test
+func longestSymbolBeforeUnicodeIdentifier() {
+    for (kind in TK_DOT..=TK_EQUAL) {
+        if (kind == TK_HASH || kind == TK_IS || kind == TK_AS || kind == TK_COALESCING || kind == TK_GE ||
+            kind == TK_RSHIFT || kind == TK_RSHIFT_ASSIGN) {
+            continue
+        }
+        let text = TOKEN_TEXTS[Int64(kind)]
+        let tokens = SourceLexer(text + "\u{03b1}", ParsePosition(1, 1), DiagnosticSink()).tokenize()
+        @Expect(tokens[0].kind, kind)
+        @Expect(tokens[1].kind, TK_IDENTIFIER)
+    }
+    let tokens = SourceLexer("<: @! :: >>= ?? quote(#)", ParsePosition(1, 1), DiagnosticSink()).tokenize()
+    let expected = [TK_UPPERBOUND, TK_AT_EXCL, TK_DOUBLE_COLON, TK_GT, TK_GT, TK_ASSIGN, TK_QUEST, TK_QUEST,
+        TK_QUOTE, TK_LPAREN, TK_HASH, TK_RPAREN, TK_END]
+    @Assert(tokens.size, expected.size)
+    for (i in 0..tokens.size) { @Expect(tokens[i].kind, expected[i]) }
+}
+
 private class RenameMacro <: ASTRewriter {
     public override func rewrite(node: SyntaxTreeNode): SyntaxTreeNode {
         if (let Some(ref) <- (node as SymbolRef)) {
