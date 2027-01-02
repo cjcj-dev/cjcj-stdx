@@ -436,6 +436,8 @@ if (args.includes('--output-type=staticlib')) {
 
   const baseEnv = {
     ...process.env,
+    // The stub SDK provides cjsyntax here.
+    CJCJ_SYNTAXCORE_SRC: undefined,
     CJPM_SDK_ROOT: fakeSdk,
     STDX_CC: recorder,
     STDX_CXX: recorder,
