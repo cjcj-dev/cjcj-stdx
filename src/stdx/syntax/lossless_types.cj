@@ -26,7 +26,9 @@ extend LosslessBuilder {
                 for (child in item.items) {
                     if (child.isToken(K.QUEST)) {
                         marks.add(child.begin)
-                    } else if (!isLocalMode(child)) {
+                    } else if (isLocalMode(child)) {
+                        attachLocalMode(result, child)
+                    } else {
                         result.componentType = typeOf(child)
                     }
                 }
@@ -44,6 +46,7 @@ extend LosslessBuilder {
             case Green.TupleType | Green.FunctionType | Green.Paren => parenthesisedType(item)
             case _ =>
                 let result = typeOf(item.items[0])
+                if (item.items.size > 1) { attachLocalMode(result, item.items[1]) }
                 result.end = item.end
                 result
         }

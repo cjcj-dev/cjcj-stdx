@@ -794,8 +794,25 @@ class SyntaxTreeEmitter {
         builder.buildNonTerminal(SyntaxNodeKind.VArrayType, ret.toArray())
     }
 
+    private func emitLocalMode(mode: Array<ParsedToken>, children: ArrayList<SyntaxNodeImpl>): Unit {
+        curChildren = children
+        for (token in mode) {
+            addWhitespace(token.pos)
+            children.add(TokenTerminal(getTokenKind(token.kind), token.value, isLocalMode: true))
+            moveCursorColumn(token.pos, token.value.size)
+        }
+    }
+
+    private func withLocalMode(node: ?SyntaxNodeImpl, parsed: ParsedNode): ?SyntaxNodeImpl {
+        if (parsed.localMode.isEmpty()) { return node }
+        let base = node.getOrThrow().requireNonTerminal()
+        let children = ArrayList<SyntaxNodeImpl>(base.children)
+        emitLocalMode(parsed.localMode, children)
+        builder.buildNonTerminal(base.kind, children.toArray(), preChildren: base.preWhiteSpace)
+    }
+
     private func transTypeAnnotation(ty: ParsedType): ?SyntaxNodeImpl {
-        match (ty) {
+        let node = match (ty) {
             case v: ParsedPrimitiveType => transPrimitiveType(v)
             case v: ParsedRefType => transRefType(v)
             case v: ParsedFuncType => transFuncType(v)
@@ -808,6 +825,7 @@ class SyntaxTreeEmitter {
             case v: ParsedVArrayType => transVArrayType(v)
             case _ => throw UnsupportedException("The current version does not support this node.")
         }
+        withLocalMode(node, ty)
     }
 
     /* translate funcs*/
@@ -1124,25 +1142,15 @@ class SyntaxTreeEmitter {
         builder.buildNonTerminal(SyntaxNodeKind.Modifier, ret.toArray())
     }
 
-    private func transModifiers(modifiers: Array<Option<ParsedModifier>>): ?SyntaxNodeImpl {
+    private func transModifiers(modifiers: Array<Option<ParsedModifier>>, omitConst!: Bool = false): ?SyntaxNodeImpl {
         let ret = ArrayList<SyntaxNodeImpl>()
         addLeadCommentNodesToRet(ret)
         for (modifier in modifiers) {
-            if (let Some(mod) <- modifier) {
-                // first node add space to parentNode
-                addChild(ret, transModifier(mod))
-                curChildren = ret
-            }
-        }
-        builder.buildNonTerminal(SyntaxNodeKind.ModifierList, ret.toArray())
-    }
-
-    private func transVarDeclModifiers(modifiers: Array<Option<ParsedModifier>>): ?SyntaxNodeImpl {
-        let ret = ArrayList<SyntaxNodeImpl>()
-        addLeadCommentNodesToRet(ret)
-        for (modifier in modifiers) {
-            if (let Some(mod) <- modifier && getSyntaxImplKind(mod.kind) != SyntaxNodeKind.ConstToken) {
-                // first node add space to parentNode())
+            if (let Some(mod) <- modifier && (!omitConst || getSyntaxImplKind(mod.kind) != SyntaxNodeKind.ConstToken)) {
+                if (!mod.localMode.isEmpty()) {
+                    emitLocalMode(mod.localMode, ret)
+                    continue
+                }
                 addChild(ret, transModifier(mod))
                 curChildren = ret
             }
@@ -1182,7 +1190,7 @@ class SyntaxTreeEmitter {
             // modifier
             let modifiers = db.modifiers
             if (modifiers.size != 0) {
-                addChild(ret, transVarDeclModifiers(modifiers))
+                addChild(ret, transModifiers(modifiers, omitConst: true))
                 resetGlobalVariables(ret, innerCmts)
             }
         }
@@ -2744,7 +2752,7 @@ class SyntaxTreeEmitter {
 
     // Expr
     private func transExpr(expr: ParsedExpr, preChildren: Array<SyntaxNodeImpl>, isInterpol!: Bool = false): ?SyntaxNodeImpl {
-        match (expr) {
+        let node = match (expr) {
             case v: ParsedCallExpr => transCallExpr(v,
                 preChildren)
             case v: ParsedUnaryExpr => transUnaryExpr(v,
@@ -2821,6 +2829,7 @@ class SyntaxTreeEmitter {
                 v)
             case _ => throw UnsupportedException("The current version does not support this node.")
         }
+        withLocalMode(node, expr)
     }
 
     private func transWildcardExpr(matchExpr: ParsedWildcardExpr, preChildren: Array<SyntaxNodeImpl>): ?SyntaxNodeImpl {

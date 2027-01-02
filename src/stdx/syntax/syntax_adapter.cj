@@ -13,7 +13,6 @@ import cjsyntax.SyntaxKind as Green
 import cjsyntax.EventKind as CoreEvent
 import cjsyntax.TokenKind as CoreTokenKind
 import std.collection.*
-import std.convert.Formattable
 
 let TK_NL = UInt16(CoreTokenKind.NL.code)
 let TK_COMMENT = UInt16(CoreTokenKind.COMMENT.code)
@@ -90,9 +89,14 @@ class ParsedToken {
     }
 }
 
+// This local-mode keyword is intentionally lexed as an identifier in macro input.
+func isReservedName(text: String): Bool {
+    text == TokenSpec.spelling(CoreTokenKind.EXCLAVE)
+}
+
 func isValidIdentifier(text: String, useContextualKeywords: Bool): Bool {
     let stream = lex(Source(text))
-    if (!stream.diagnostics.isEmpty() || stream.size == 0 || stream.raw(0) != text || text == "_") {
+    if (!stream.diagnostics.isEmpty() || stream.size == 0 || stream.raw(0) != text || text == "_" || isReservedName(text)) {
         return false
     }
     let kind = stream.kind(0)
@@ -263,9 +267,11 @@ func rowTokens(stream: TokenStream, row: Int64, positions: SourcePositions): Arr
         fence = hash + 1
         content = fence
     }
-    if (content > 0 && raw.size >= content + fence) {
+    // A recovery row can end in a multibyte character instead of the closing quote.
+    let opening = if (kind == CoreTokenKind.MULTILINE_STRING) { 0 } else { content - 1 }
+    if (content > 0 && raw.size >= content + fence && raw[raw.size - fence] == raw[opening]) {
         token.value = raw[content..raw.size - fence]
-        token.isSingleQuote = raw[if (fence == 3) { 0 } else { content - 1 }] == b'\''
+        token.isSingleQuote = raw[opening] == b'\''
         addPieces(token, stream, row, span.begin + content, span.end - fence, positions)
     }
     result.add(token)
@@ -282,8 +288,12 @@ private func addPieces(token: ParsedToken, stream: TokenStream, row: Int64, cont
     let multiLine = stream.kind(row) == CoreTokenKind.MULTILINE_STRING
     var from = content
     for (hole in holes) {
-        let begin = hole.span(0).begin - offsetAfterDollar(text, hole.span(0).begin)
-        let stop = hole.span(hole.size - 1).begin + 1
+        let begin = hole.span(0).begin - 2
+        let close = hole.span(hole.size - 1).begin
+        if (begin < from || close >= end || text[begin] != b'$' || text[begin + 1] != b'{' || text[close] != b'}') {
+            return
+        }
+        let stop = close + 1
         if (from != begin || (multiLine && positions.at(begin).column == 1)) {
             token.pieces.add(StringPiece(None, text[from..begin], positions.at(from), positions.at(begin)))
         }
@@ -291,13 +301,6 @@ private func addPieces(token: ParsedToken, stream: TokenStream, row: Int64, cont
         from = stop
     }
     token.pieces.add(StringPiece(None, text[from..end], positions.at(from), positions.at(end)))
-}
-
-private func offsetAfterDollar(text: String, offset: Int64): Int64 {
-    if (offset >= 2 && text[offset - 1] == b'{' && text[offset - 2] == b'$') {
-        return 2
-    }
-    throw IllegalStateException("An interpolation must follow its opening delimiter.")
 }
 
 /* Folds the flat parse events into one tree and keeps the token table the comments are attached from. */

@@ -284,6 +284,7 @@ extend LosslessBuilder {
                 return range(result, callee.begin, item.end)
             case Green.LocalMode =>
                 let result = postfix(target)
+                attachLocalMode(result, suffix)
                 result.end = item.end
                 return result
             case _ => ()

@@ -45,11 +45,13 @@ private func lexedKinds(text: String): ArrayList<Int64> {
     kinds
 }
 
-private class RenameMacro <: ASTRewriter {
+private class RenameSymbol <: ASTRewriter {
+    RenameSymbol(private let from: String, private let to: String) {}
+
     public override func rewrite(node: SyntaxTreeNode): SyntaxTreeNode {
         if (let Some(ref) <- (node as SymbolRef)) {
-            if (ref.name == "M") {
-                return SymbolRef("N", [])
+            if (ref.name == from) {
+                return SymbolRef(to, [])
             }
         }
         return node
@@ -65,7 +67,7 @@ func testMacroRewritePreservesTokenLists() {
         let expr = SyntaxNodeImplTranslator.translate((created.nodeImpl as NonTerminal).getOrThrow(),
             DEFAULT_START_POS, None).getOrThrow()
         let suffix = if (tokens.size == 0) { "(x)" } else { "[a](x)" }
-        let result = RenameMacro().walk(expr)
+        let result = RenameSymbol("M", "N").walk(expr)
         @Expect(result.toString(), "@N" + suffix)
         @Expect(expr.toString(), "@M" + suffix)
     }
@@ -101,6 +103,67 @@ class NewlineAndUnsupportedNodesTest {
 
 @Test
 class PublicParseApisTest {
+    @TestCase
+    func separatedGenericClosersPreservePositions(): Unit {
+        let text = "foo<Bar<Baz> > (x)"
+        let result = parseTokens(cangjieLex(text), refreshPos: false)
+        let call = (result.node.getOrThrow() as CallExpr).getOrThrow()
+        @Expect(call.toString(), text)
+        @Expect(call.callee.nodePos.endColumn, 15)
+        @Expect(RenameSymbol("x", "z").walk(call).toString(), "foo<Bar<Baz> > (z)")
+    }
+
+    @TestCase
+    func splitOperatorRequiresOriginalAdjacency(): Unit {
+        for (refresh in [false, true]) {
+            let result = parseTokens(cangjieLex("x > = y"), refreshPos: refresh)
+            @Expect(result.node.isNone())
+            @Expect(result.diags.size, 1)
+            @Expect(parseTokens(cangjieLex("x >= y"), refreshPos: refresh).node.getOrThrow().toString(), "x >= y")
+        }
+    }
+
+    @TestCase
+    func illegalTokenIsNotAnIdentifier(): Unit {
+        let tokens = Tokens([Token(TokenKind.ILLEGAL, "x").addPosition(7, 3, 5)])
+        @ExpectThrows[UnsupportedException](parseTokens(tokens, refreshPos: false))
+    }
+
+    @TestCase
+    func fragmentSkipsLeadingSemicolons(): Unit {
+        for ((text, expected) in [(";x", "x"), (";;let y = x", "let y = x")]) {
+            @Expect(parseText(text).node.getOrThrow().toString(), expected)
+            @Expect(parseTokens(cangjieLex(text)).node.getOrThrow().toString(), expected)
+        }
+    }
+
+    @TestCase
+    func symbolRefRejectsReservedName(): Unit {
+        @ExpectThrows[IllegalArgumentException](SymbolRef("exclave", []))
+        @Expect(SymbolRef("`exclave`", []).toString(), "`exclave`")
+    }
+
+    @TestCase
+    func localModeDeclarationPrefix(): Unit {
+        let text = "@~local func f() {}"
+        let decl = (parseText(text).node.getOrThrow() as FuncDecl).getOrThrow()
+        @Expect(decl.toString(), text)
+        @Expect(decl.modifiers.size, 0)
+        @Expect(parseTokens(decl.toTokens(), refreshPos: false).node.getOrThrow().toString(), text)
+    }
+
+    @TestCase
+    func localModeTypeAndCall(): Unit {
+        let text = "func f(x: T@~local) { g(x)@~local }"
+        let decl = parseText(text).node.getOrThrow()
+        @Expect(decl.toString(), text)
+        @Expect(RenameSymbol("g", "h").walk(decl).toString(), "func f(x: T@~local) { h(x)@~local }")
+        @Expect(parseTokens(cangjieLex(text), refreshPos: false).node.getOrThrow().toString(), text)
+        for (fragment in ["x@~local", "f() @~local", "let x: ?T@~local = y"]) {
+            @Expect(parseText(fragment).node.getOrThrow().toString(), fragment)
+        }
+    }
+
     @TestCase
     func parseTextBuildsFuncDeclAndModifierEquatable(): Unit {
         let src = "public static func add(a: Int64, b: Int64): Int64 { a + b }"

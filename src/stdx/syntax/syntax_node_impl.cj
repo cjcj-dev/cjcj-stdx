@@ -185,12 +185,14 @@ class TokenTerminal <: Terminal {
     let tokenKind: TokenKind
     let value: String
     let hasEscape: Bool
+    let isLocalMode: Bool
 
-    init(tokenKind: TokenKind, value: String, hasEscape!: Bool = false) {
+    init(tokenKind: TokenKind, value: String, hasEscape!: Bool = false, isLocalMode!: Bool = false) {
         super(SyntaxNodeKind.Token)
         this.tokenKind = tokenKind
         this.value = value
         this.hasEscape = hasEscape
+        this.isLocalMode = isLocalMode
     }
 
     protected func toString(): String {

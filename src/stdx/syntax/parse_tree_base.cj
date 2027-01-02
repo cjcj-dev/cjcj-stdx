@@ -84,6 +84,7 @@ class ParsedNodeBase {
 open class ParsedNode {
     let node = ParsedNodeBase()
     var isBroken = false
+    var localMode: Array<ParsedToken> = []
 
     mut prop begin: ParsePosition {
         get() {

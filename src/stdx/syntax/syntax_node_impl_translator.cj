@@ -75,7 +75,8 @@ class SyntaxNodeImplTranslator {
             case nt: NonTerminal =>
                 var beginPos = startPos
                 for (child in nt.children) {
-                    if (child.kind == SyntaxNodeKind.Modifier && isForeignModifier(child)) {
+                    if ((child.kind == SyntaxNodeKind.Modifier && isForeignModifier(child)) ||
+                        ((child as TokenTerminal)?.isLocalMode ?? false)) {
                         beginPos += child.offset
                         continue
                     }
@@ -3902,7 +3903,7 @@ class LocalParser {
 
     func consumeWhitespace() {
         while (!isEnd()) {
-            if (nodes[cur].kind.isWhitespace()) {
+            if (nodes[cur].kind.isWhitespace() || ((nodes[cur] as TokenTerminal)?.isLocalMode ?? false)) {
                 moveOffset(nodes[cur])
                 cur++
             } else if (nodes[cur].kind == CommentGroupList) {

@@ -8,7 +8,7 @@
 
 package stdx.syntax
 
-import cjsyntax.{ParseResult, TokenSpec}
+import cjsyntax.ParseResult
 import cjsyntax.SyntaxKind as Green
 import cjsyntax.TokenKind as K
 import std.collection.*
@@ -121,6 +121,15 @@ class LosslessBuilder {
 
     func span<T>(node: T, item: GreenItem): T where T <: ParsedNode {
         range(node, item.begin, item.end)
+    }
+
+    // The surface tree keeps @~local as tokens, without exposing an extra AST child.
+    func attachLocalMode(node: ParsedNode, item: GreenItem): Unit {
+        match (item.kind) {
+            case Green.LocalMode where item.items[1].isToken(K.BITNOT) =>
+                node.localMode = Array<ParsedToken>(item.items.size, {i => item.items[i].token.getOrThrow()})
+            case _ => ()
+        }
     }
 
     func range<T>(node: T, begin: ParsePosition, end: ParsePosition): T where T <: ParsedNode {

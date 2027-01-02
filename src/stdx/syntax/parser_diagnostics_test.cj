@@ -10,6 +10,7 @@ package stdx.syntax
 
 import std.ast.cangjieLex
 import std.collection.ArrayList
+import std.fs.*
 import std.unittest.*
 import std.unittest.testmacro.*
 
@@ -41,6 +42,51 @@ private func textOf(text: String): String {
 
 @Test
 class ParserDiagnosticsTest {
+    @TestCase
+    func malformedInterpolation(): Unit {
+        for (text in ["\"\${x", "\"\${", "\"\${x}"]) {
+            let result = parseText(text)
+            @Expect(result.node.isNone())
+            @Expect(!result.diags.isEmpty())
+        }
+    }
+
+    @TestCase
+    func fileAndPackagePreserveModesAndRecoverFromMissingBrace(): Unit {
+        let dir = Directory.createTemp(".")
+        try {
+            let path = dir.join("sample.cj")
+            let text = "package sample\nfunc f(x: T@~local) { g(x)@~local }"
+            File.writeTo(path, text.toArray())
+            @Expect(parseFile(path.toString()).node.getOrThrow().toString(), text)
+            @Expect(parsePackage(dir.toString()).node.getOrThrow().toString().endsWith(text), true)
+            File.writeTo(path, "package sample\nlet text = \"\${x\n".toArray())
+            let file = parseFile(path.toString())
+            let pkg = parsePackage(dir.toString())
+            @Expect(file.node.isNone())
+            @Expect(!file.diags.isEmpty())
+            @Expect(pkg.node.isNone())
+            @Expect(describe(pkg.diags), describe(file.diags))
+        } finally {
+            remove(dir, recursive: true)
+        }
+    }
+
+    @TestCase
+    func missingDigitBeforeUnicode(): Unit {
+        @Expect(problemsOf("0x名"), ["1:3-1:4 expected digit, found '名'"])
+    }
+
+    @TestCase
+    func unterminatedUnicodeString(): Unit {
+        @Expect(problemsOf("\"名"), ["1:1-1:6 unterminated single-line string"])
+    }
+
+    @TestCase
+    func interpolationReportsClosingBraceOnce(): Unit {
+        @Expect(problemsOf("\"\${x + }\""), ["1:8-1:9 expected expression after '+', found '}'"])
+    }
+
     @TestCase
     func numberFollowedByFractionIsRejected(): Unit {
         @Expect(problemsOf("a.0.1\n"), ["1:4-1:6 unknown suffix '.1' for number literal"])

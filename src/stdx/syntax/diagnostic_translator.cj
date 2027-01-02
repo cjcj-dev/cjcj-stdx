@@ -10,7 +10,7 @@ package stdx.syntax
 
 import cjsyntax.{ParseResult, TokenSpec, TokenStream}
 import cjsyntax.{Diagnostic as CoreDiagnostic, EventKind as CoreEvent, SyntaxKind as Green, TokenKind as K}
-import std.collection.{ArrayList, HashSet}
+import std.collection.ArrayList
 
 /* A syntax node whose events are being read. */
 class OpenNode {
@@ -50,11 +50,11 @@ class DiagnosticTranslator {
     private var finished = Green.Root
 
     DiagnosticTranslator(private let result: ParseResult, private let positions: SourcePositions,
-        private let sink: DiagnosticSink, private let reserved: HashSet<Int64>) {
+        private let sink: DiagnosticSink, private let textInput: Bool) {
         stream = result.stream
     }
 
-    func report(): Unit {
+    func report(nested!: Bool = false): Unit {
         for (event in result.events) {
             match (event.kind) {
                 case CoreEvent.StartNode => open.add(OpenNode(event.node, last))
@@ -64,13 +64,21 @@ class DiagnosticTranslator {
                     finishNode(node)
                 case CoreEvent.Token => visit(event.index)
                 case CoreEvent.Error where !abandoned && !open.iterator().any({node => node.discardsLine}) =>
-                    translate(result.diagnostics[event.index])
+                    // Lexical errors propagate to the outer stream. Parser errors inside a
+                    // literal need the interpolation's own event stack and preceding token.
+                    let problem = result.diagnostics[event.index]
+                    if (event.index < stream.diagnostics.size) {
+                        if (!nested) { translate(problem) }
+                    } else if (last < 0 || problem.span.begin >= stream.span(last).end ||
+                        stream.interpolations(last).isEmpty()) {
+                        translate(problem)
+                    }
                 case _ => ()
             }
         }
         for (hole in result.interpolations) {
-            let translator = DiagnosticTranslator(hole, positions, sink, reserved)
-            translator.report()
+            let translator = DiagnosticTranslator(hole, positions, sink, textInput)
+            translator.report(nested: true)
             if (translator.abandoned) {
                 let close = positions.at(hole.stream.span(hole.stream.size - 1).begin)
                 sink.error(close, close.shift(1), "expected expression or declaration, found '}'",
@@ -129,8 +137,8 @@ class DiagnosticTranslator {
             discardLine(false)
         }
         last = row
-        if (reserved.contains(stream.span(row).begin)) {
-            checkReserved(node, row)
+        if (textInput && kind == K.IDENTIFIER && isReservedName(stream.raw(row))) {
+            checkReserved(node)
         }
     }
 
@@ -192,13 +200,9 @@ class DiagnosticTranslator {
         }
     }
 
-    /* `exclave` needs a block or a declaration, and a composite name belongs to packages: neither is a name here. */
-    private func checkReserved(node: OpenNode, row: Int64): Unit {
+    /* `exclave` needs a block or a declaration. */
+    private func checkReserved(node: OpenNode): Unit {
         match (node.kind) {
-            case Green.Reference where stream.raw(row) != "exclave" =>
-                last = preceding(row)
-                missingExpression(row)
-                last = row
             case Green.Reference => expected(if (isStatement()) { "declaration" } else { "'{'" }, following(last))
             case Green.VarPattern =>
                 let name = last
@@ -462,7 +466,7 @@ class DiagnosticTranslator {
         let text = stream.source.text
         let at = min(begin + 2, text.size)
         rejected = begin..max(end, at + 1)
-        let found = if (at < text.size) { text[at..at + 1] } else { "end of file" }
+        let found = text[at..].runes().next()?.toString() ?? "end of file"
         sink.lexError(positions.at(at), positions.at(at).shift(1), "expected digit, found '${found}'", "expected digit")
     }
 
@@ -513,6 +517,10 @@ class DiagnosticTranslator {
 
     /* At the end of the input there is no token to point at, so the problem follows the last one. */
     private func range(found: Int64): (ParsePosition, ParsePosition) {
+        if (isInterpolationEnd(found)) {
+            let close = beginOf(found)
+            return (close, close.shift(1))
+        }
         if (stream.kind(found) == K.END && last >= 0) {
             return (endOf(last), endOf(last))
         }
@@ -527,11 +535,16 @@ class DiagnosticTranslator {
         positions.endOf(stream.span(row).begin, stream.span(row).end)
     }
 
+    private func isInterpolationEnd(row: Int64): Bool {
+        let offset = stream.span(row).begin
+        stream.kind(row) == K.END && offset < stream.source.text.size && stream.source.text[offset] == b'}'
+    }
+
     private func describe(row: Int64): String {
         let kind = stream.kind(row)
         let text = stream.raw(row)
         if (kind == K.END) {
-            return "'<EOF>'"
+            return if (isInterpolationEnd(row)) { "'}'" } else { "'<EOF>'" }
         }
         if (kind == K.NL) {
             return "'<NL>'"

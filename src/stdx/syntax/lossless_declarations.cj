@@ -38,6 +38,11 @@ extend LosslessBuilder {
             }
             match (cursor.current.kind) {
                 case Green.Annotation => annotations.add(annotation(cursor.take()))
+                case Green.LocalMode =>
+                    let mode = cursor.take()
+                    let prefix = span(ParsedModifier(), mode)
+                    attachLocalMode(prefix, mode)
+                    if (!prefix.localMode.isEmpty()) { modifiers.add(prefix) }
                 case Green.MacroCall =>
                     into.add(finish(macroTarget(item, cursor), annotations, modifiers, item.begin))
                     return

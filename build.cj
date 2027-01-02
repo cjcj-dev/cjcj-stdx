@@ -901,13 +901,51 @@ class Staging {
         return linked
     }
 
+    // MinGW lld supports per-symbol exclusions, not ELF's --exclude-libs. Use a response
+    // file so the archive's symbol list does not exceed the Windows command line limit.
+    private func hideWindowsArchive(archive: String, arguments: ArrayList<String>): Unit {
+        let nm = "${sdkHome()}/third_party/llvm/bin/llvm-nm" + HOST_EXE
+        let names = capture(nm, ["-j", "--defined-only", "--extern-only", "--no-weak", archive]) ??
+            throw BuildError("cannot list exports of ${archive} with ${nm}")
+        let exclusions = StringBuilder()
+        for (line in names.split("\n")) {
+            let symbol = line.trimAscii()
+            if (!symbol.isEmpty() && !symbol.endsWith(":")) {
+                exclusions.append("--exclude-symbols=${symbol}\n")
+            }
+        }
+        let response = archive + ".rsp"
+        File.writeTo(response, exclusions.toString().toArray())
+        arguments.add("-Wl,@" + response)
+    }
+
+    private func linkSyntaxCore(runtime: String, suffix: String, arguments: ArrayList<String>): Unit {
+        if (exists("${runtime}/libcangjie-cjsyntax${suffix}")) {
+            arguments.add("-lcangjie-cjsyntax")
+            return
+        }
+        let core = "${native}/static/${SYNTAX_CORE_ARCHIVE}"
+        if (isApple(call.target)) {
+            arguments.add("-Wl,-load_hidden," + core)
+        } else {
+            if (isWindows(call.target)) {
+                hideWindowsArchive(core, arguments)
+            } else {
+                arguments.add("-Wl,--exclude-libs," + SYNTAX_CORE_ARCHIVE)
+            }
+            arguments.add(core)
+        }
+    }
+
     private func linkPackage(name: String, directory: String, linked: ArrayList<String>): (Int64, String) {
         let target = call.target
         let suffix = sharedSuffix(target)
         let sdk = sdkHome()
         let runtime = "${sdk}/runtime/lib/${platform}"
         let library = "${sdk}/lib/${platform}"
-        let archive = "${root}/static/stdx/lib${name}.a"
+        // Only the installable static archive embeds cjsyntax. Keep it separate at DSO link time.
+        let archiveDir = if (name == "stdx.syntax") { compiled } else { "${root}/static/stdx" }
+        let archive = "${archiveDir}/lib${name}.a"
         let arguments = ArrayList<String>(tools.targetFlags)
         arguments.add(all: ["-shared", "-o", "${directory}/lib${name}${suffix}"])
         if (isApple(target)) {
@@ -937,6 +975,9 @@ class Staging {
             }
         }
         arguments.add(all: ["-L" + directory, "-L" + runtime, "-L" + library, "-L" + native + "/static"])
+        if (name == "stdx.syntax") {
+            linkSyntaxCore(runtime, suffix, arguments)
+        }
         for (dependency in linked) {
             arguments.add("-l" + dependency)
         }
@@ -948,7 +989,7 @@ class Staging {
             arguments.add("-lstdx.fuzzFFI")
         }
         for (entry in listFiles(runtime)) {
-            if (entry.startsWith("libcangjie-") && entry.endsWith(suffix)) {
+            if (entry.startsWith("libcangjie-") && entry.endsWith(suffix) && entry != "libcangjie-cjsyntax" + suffix) {
                 arguments.add("-l" + entry[3..entry.size - suffix.size])
             }
         }

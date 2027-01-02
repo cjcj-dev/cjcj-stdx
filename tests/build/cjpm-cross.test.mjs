@@ -123,6 +123,7 @@ else if (args.includes('--package')) {
   const env = { ...process.env, STDX_CC: recorder, STDX_CXX: recorder, CJPM_CJC: recorder,
     CJPM_SDK_ROOT: cwd, STDX_TARGET_DIR: 'out', STDX_NATIVE_ONLY: '0',
     STDX_AR: path.join(sdk, 'third_party/llvm/bin/llvm-ar'), STDX_TARGET: 'x86_64-w64-mingw32' };
+  delete env.CJCJ_SYNTAXCORE_SRC;
   const post = () => execFileSync(hook, ['post-build'], { cwd, env });
   const windows = 'out/windows_x86_64_cjnative/static/stdx';
   for (const name of ['libstdx.fuzz.a', 'stdx.fuzz.cjo']) {
@@ -157,6 +158,9 @@ else if (args.includes('--package')) {
   assert.equal(links.length, 3);
   for (const args of links) {
     const fuzz = args[args.indexOf('-o') + 1].endsWith('libstdx.fuzz.dylib');
+    const syntax = args[args.indexOf('-o') + 1].endsWith('libstdx.syntax.dylib');
+    assert.equal(args.includes(`-Wl,-load_hidden,${native}/static/libcangjie-cjsyntax.a`), syntax);
+    if (syntax) assert.ok(args.includes(`-Wl,-force_load,out/${env.STDX_TARGET}/release/stdx/libstdx.syntax.a`));
     assert.equal(args.includes('-Wl,-undefined,dynamic_lookup'), fuzz);
     assert.equal(args.includes('-lstdx.fuzzFFI'), fuzz);
     assert.ok(!args.some(a => /syntaxFFI|flatbuffers/.test(a)));
@@ -172,6 +176,14 @@ else if (args.includes('--package')) {
   assert.equal(membersOf('fuzz'), 'guest.o');
   assert.equal(membersOf('syntax'), 'core.o');
   assert.equal(membersOf('chir'), '');
+  put(`runtime/lib/${tuple}/libcangjie-cjsyntax.dylib`);
+  fs.unlinkSync(path.join(cwd, 'links'));
+  post();
+  const dylibs = fs.readFileSync(path.join(cwd, 'links'), 'utf8').trim().split('\n').map(JSON.parse);
+  const syntaxDylib = dylibs.find(args => args[args.indexOf('-o') + 1].endsWith('libstdx.syntax.dylib'));
+  assert.ok(syntaxDylib.includes('-lcangjie-cjsyntax'));
+  assert.ok(syntaxDylib.includes('-Wl,-rpath,@loader_path'));
+  assert.ok(!syntaxDylib.some(arg => arg.endsWith('libcangjie-cjsyntax.a')));
   const linux = 'linux_aarch64_cjnative';
   env.STDX_TARGET = 'aarch64-unknown-linux-gnu';
   put(`runtime/lib/${linux}/libcangjie-runtime.so`);
@@ -185,6 +197,20 @@ else if (args.includes('--package')) {
     post();
     const args = JSON.parse(fs.readFileSync(path.join(cwd, 'links'), 'utf8'));
     assert.deepEqual(args.filter(a => /clang_rt[-.]builtins/.test(a)), builtins ? [builtins] : []);
+  }
+  const syntaxArchive = `out/${env.STDX_TARGET}/release/stdx/libstdx.syntax.a`;
+  put(syntaxArchive, archive);
+  for (const shared of [false, true]) {
+    if (shared) put(`runtime/lib/${linux}/libcangjie-cjsyntax.so`);
+    fs.unlinkSync(path.join(cwd, 'links'));
+    post();
+    const commands = fs.readFileSync(path.join(cwd, 'links'), 'utf8').trim().split('\n').map(JSON.parse);
+    const syntax = commands.find(args => args[args.indexOf('-o') + 1].endsWith('libstdx.syntax.so'));
+    assert.ok(syntax.includes(syntaxArchive));
+    assert.equal(syntax.includes('-lcangjie-cjsyntax'), shared);
+    assert.equal(syntax.includes('-Wl,--exclude-libs,libcangjie-cjsyntax.a'), !shared);
+    assert.equal(syntax.includes(`${linuxNative}/static/libcangjie-cjsyntax.a`), !shared);
+    assert.ok(syntax.includes('-Wl,-rpath,$ORIGIN'));
   }
   env.STDX_TARGET = 'aarch64-apple-darwin';
   fs.unlinkSync(path.join(cwd, native, 'static-strong/libstdx.net.tlsFFI.a'));
@@ -886,6 +912,20 @@ if (args[0] === '--version') {
   const bdynamic = args.indexOf('-Wl,-Bdynamic');
   assert.ok(bstatic >= 0 && pthread === bstatic + 1 && bdynamic === pthread + 1,
     'expected -Wl,-Bstatic -lpthread -Wl,-Bdynamic in Windows package link');
+
+  fs.unlinkSync(linksFile);
+  const core = `build-script-cache/native/${tuple}/static/libcangjie-cjsyntax.a`;
+  put(core, '!<arch>\n');
+  put('third_party/llvm/bin/llvm-nm', `#!${process.execPath}
+if (process.argv.at(-1) !== '${core}') process.exit(1);
+console.log('core.o:\\ncore_symbol');
+`, 0o755);
+  put('out/x86_64-w64-mingw32/release/stdx/libstdx.syntax.a', '!<arch>\n');
+  execFileSync(hook, ['post-build'], { cwd, env: postEnv });
+  const syntax = readLinks().find(args => args[args.indexOf('-o') + 1].endsWith('libstdx.syntax.dll'));
+  assert.ok(syntax.includes(core));
+  assert.ok(syntax.includes(`-Wl,@${core}.rsp`));
+  assert.equal(fs.readFileSync(path.join(cwd, `${core}.rsp`), 'utf8'), '--exclude-symbols=core_symbol\n');
 });
 
 test('linux and darwin macro staging links relocatable DSOs with ORIGIN/loader_path rpaths and cjstart.o', {
